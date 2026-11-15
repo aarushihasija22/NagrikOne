@@ -81,6 +81,10 @@ async function main() {
     console.log('\n>>> [ITEM 1] PHOTO GATE TRUST & FAKE CLIENT VERDICT TEST');
     await runScript('scripts/test-photo-gate-trust.mjs');
 
+    // STEP 4b: Persistent Photo Verdicts & Hash Tampering
+    console.log('\n>>> [ITEMS 1 & 2] PHOTO VERDICT PERSISTENCE & HASH TAMPER TEST');
+    await runScript('scripts/test-photo-persistence-and-hash-tampering.mjs');
+
     // STEP 5: Reopen Boost (+5 per reopen, max +10)
     console.log('\n>>> [ITEM 3] REOPEN BOOST VERIFICATION');
     await runScript('scripts/test-reopen-boost.mjs');

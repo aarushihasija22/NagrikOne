@@ -49,7 +49,22 @@
   },
   "recently_resolved": {
     "title": "Recently Resolved Issues",
-    "subtitle": "Before and after evidence verified by citizens on the ground"
+    "subtitle": "Before and after evidence verified by citizens on the ground",
+    "card1_badge_before": "Before: Deep Pothole",
+    "card1_badge_after": "Resolved & Verified",
+    "card1_title": "School Gate Road Resurfaced",
+    "card1_time": "Resolved in 28 hrs",
+    "card1_verified": "100% Citizen Verified",
+    "card2_badge_before": "Before: Overflowing Waste",
+    "card2_badge_after": "Resolved & Cleaned",
+    "card2_title": "Commercial Area Waste Evacuated",
+    "card2_time": "Resolved in 14 hrs",
+    "card2_verified": "100% Citizen Verified",
+    "card3_badge_before": "Before: Waterlogging",
+    "card3_badge_after": "Resolved & Cleared",
+    "card3_title": "Arterial Road Drain Unblocked",
+    "card3_time": "Resolved in 36 hrs",
+    "card3_verified": "100% Citizen Verified"
   },
   "scoring_teaser": {
     "title": "Open Formula: Zero Black Boxes",
@@ -261,7 +276,20 @@
     "time_all": "All Time",
     "time_month": "Past 30 Days",
     "time_week": "This Week",
-    "equity_explanation": "Comparing average wait times against the city median ({median}h). Highlights municipal delays and active equity adjustments."
+    "equity_explanation": "Comparing average wait times against the city median ({median}h). Highlights municipal delays and active equity adjustments.",
+    "pop": "Pop",
+    "simulated": "simulated",
+    "density": "Density",
+    "waiting_3x": "Waiting {ratio}x City Median! Severe Municipal Lag Detected.",
+    "equity_boost_active": "Equity Boost Active (Under-reported deficit area)",
+    "normal_velocity": "Resolution velocity within normal city range ({ratio}x median)",
+    "dept_sla_sub": "Live municipal department performance computed from assigned work orders and SLA deadlines.",
+    "leaderboard_sub": "Citizens ranked strictly by points stored in the real database (+10 per verified report, +5 per confirmed fix).",
+    "no_points": "No citizen points recorded yet. Be the first to report or confirm a fix!",
+    "issues_unit": "issues",
+    "fixed_unit": "fixed",
+    "hours_unit": "hrs",
+    "grade_label": "Grade"
   },
   "home": {
     "city_hotspots": "Gurugram City Hotspots",
@@ -273,5 +301,10 @@
     "high": "High Priority",
     "medium": "Medium Priority",
     "low": "Low Priority"
+  },
+  "departments": {
+    "Roads & Infrastructure": "Roads & Infrastructure",
+    "Sanitation & Drainage": "Sanitation & Drainage",
+    "Public Utilities": "Public Utilities"
   }
 }

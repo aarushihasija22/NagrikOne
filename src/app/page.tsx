@@ -341,20 +341,20 @@ export default function HomePage() {
                   className="w-full h-full object-cover"
                 />
                 <span className="absolute top-2 left-2 px-2 py-0.5 rounded text-[11px] font-bold bg-[#DC2626] text-white">
-                  Before: Deep Pothole
+                  {t('recently_resolved.card1_badge_before')}
                 </span>
                 <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded text-[11px] font-bold bg-[#16A34A] text-white">
-                  Resolved & Verified
+                  {t('recently_resolved.card1_badge_after')}
                 </span>
               </div>
               <div className="p-4">
                 <span className="text-xs font-semibold text-slate-500">DLF Phase 4, Gurugram</span>
                 <h4 className="font-bold text-sm text-slate-900 mt-1">
-                  School Gate Road Resurfaced
+                  {t('recently_resolved.card1_title')}
                 </h4>
                 <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-2">
-                  <span>Resolved in 28 hrs</span>
-                  <span className="text-[#16A34A] font-medium">100% Citizen Verified</span>
+                  <span>{t('recently_resolved.card1_time')}</span>
+                  <span className="text-[#16A34A] font-medium">{t('recently_resolved.card1_verified')}</span>
                 </div>
               </div>
             </div>
@@ -368,20 +368,20 @@ export default function HomePage() {
                   className="w-full h-full object-cover"
                 />
                 <span className="absolute top-2 left-2 px-2 py-0.5 rounded text-[11px] font-bold bg-[#DC2626] text-white">
-                  Before: Overflowing Waste
+                  {t('recently_resolved.card2_badge_before')}
                 </span>
                 <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded text-[11px] font-bold bg-[#16A34A] text-white">
-                  Resolved & Cleaned
+                  {t('recently_resolved.card2_badge_after')}
                 </span>
               </div>
               <div className="p-4">
                 <span className="text-xs font-semibold text-slate-500">Sector 29 Market, Gurugram</span>
                 <h4 className="font-bold text-sm text-slate-900 mt-1">
-                  Commercial Area Waste Evacuated
+                  {t('recently_resolved.card2_title')}
                 </h4>
                 <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-2">
-                  <span>Resolved in 18 hrs</span>
-                  <span className="text-[#16A34A] font-medium">9 Citizen Confirmations</span>
+                  <span>{t('recently_resolved.card2_time')}</span>
+                  <span className="text-[#16A34A] font-medium">{t('recently_resolved.card2_verified')}</span>
                 </div>
               </div>
             </div>
@@ -395,20 +395,20 @@ export default function HomePage() {
                   className="w-full h-full object-cover"
                 />
                 <span className="absolute top-2 left-2 px-2 py-0.5 rounded text-[11px] font-bold bg-[#DC2626] text-white">
-                  Before: Dark Junction
+                  {t('recently_resolved.card3_badge_before')}
                 </span>
                 <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded text-[11px] font-bold bg-[#16A34A] text-white">
-                  Repaired & Lit
+                  {t('recently_resolved.card3_badge_after')}
                 </span>
               </div>
               <div className="p-4">
                 <span className="text-xs font-semibold text-slate-500">Sushant Lok 1, Gurugram</span>
                 <h4 className="font-bold text-sm text-slate-900 mt-1">
-                  LED Fixture Replaced on Crossroad
+                  {t('recently_resolved.card3_title')}
                 </h4>
                 <div className="mt-3 flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-2">
-                  <span>Resolved in 36 hrs</span>
-                  <span className="text-[#16A34A] font-medium">Zero Disputes</span>
+                  <span>{t('recently_resolved.card3_time')}</span>
+                  <span className="text-[#16A34A] font-medium">{t('recently_resolved.card3_verified')}</span>
                 </div>
               </div>
             </div>

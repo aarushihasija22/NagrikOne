@@ -248,11 +248,11 @@ export default function ScoreboardPage() {
                     <h3 className="font-extrabold text-slate-900 text-base">{ward.name}</h3>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-bold text-slate-500">
-                        Pop: {ward.population_sim.toLocaleString()} ({ward.population_sim_label})
+                        {t('scoreboard.pop')}: {ward.population_sim.toLocaleString()} ({t('scoreboard.simulated')})
                       </span>
                       <span className="text-[11px] font-bold text-slate-400">•</span>
                       <span className="text-[11px] font-bold text-slate-500 capitalize">
-                        Density: {ward.density}
+                        {t('scoreboard.density')}: {t(`bands.${ward.density.toLowerCase()}`) || ward.density}
                       </span>
                     </div>
                   </div>
@@ -267,17 +267,17 @@ export default function ScoreboardPage() {
                 {ward.isWaiting3xMedian ? (
                   <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs font-bold text-red-800">
                     <AlertOctagon className="w-4 h-4 text-red-600 shrink-0" />
-                    <span>⚠️ Waiting {ratioToMedian}x City Median! Severe Municipal Lag Detected.</span>
+                    <span>⚠️ {t('scoreboard.waiting_3x', { ratio: ratioToMedian })}</span>
                   </div>
                 ) : ward.equityBoostActive ? (
                   <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-1.5 text-xs font-bold text-emerald-800">
                     <HeartHandshake className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>+{ward.equityPoints} Equity Boost Active (Under-reported deficit area)</span>
+                    <span>+{ward.equityPoints} {t('scoreboard.equity_boost_active')}</span>
                   </div>
                 ) : (
                   <div className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
-                    <span>Resolution velocity within normal city range ({ratioToMedian}x median)</span>
+                    <span>{t('scoreboard.normal_velocity', { ratio: ratioToMedian })}</span>
                   </div>
                 )}
 
@@ -314,7 +314,7 @@ export default function ScoreboardPage() {
             <span>{t('scoreboard.dept_sla_title')}</span>
           </h2>
           <p className="text-xs text-slate-500">
-            Live municipal department performance computed from assigned work orders and SLA deadlines.
+            {t('scoreboard.dept_sla_sub')}
           </p>
         </div>
 
@@ -337,15 +337,15 @@ export default function ScoreboardPage() {
                   <tr key={dept.id} className="hover:bg-slate-50/50 transition-colors">
                     <td className="py-3.5 px-4 font-bold text-slate-900 flex items-center gap-2">
                       <div className="w-2 h-2 rounded-full bg-[#1E3A8A]" />
-                      <span>{dept.name}</span>
+                      <span>{t(`departments.${dept.name}`) || dept.name}</span>
                     </td>
-                    <td className="py-3.5 px-4 text-center">{dept.assigned} issues</td>
-                    <td className="py-3.5 px-4 text-center font-bold text-[#16A34A]">{dept.resolved} fixed</td>
+                    <td className="py-3.5 px-4 text-center">{dept.assigned} {t('scoreboard.issues_unit')}</td>
+                    <td className="py-3.5 px-4 text-center font-bold text-[#16A34A]">{dept.resolved} {t('scoreboard.fixed_unit')}</td>
                     <td className="py-3.5 px-4 text-center font-bold text-amber-700">{dept.activeBacklog}</td>
                     <td className="py-3.5 px-4 text-center">
                       <span className="font-bold text-slate-900">{dept.slaRate}%</span>
                     </td>
-                    <td className="py-3.5 px-4 text-center">{dept.avgHours} hrs</td>
+                    <td className="py-3.5 px-4 text-center">{dept.avgHours} {t('scoreboard.hours_unit')}</td>
                     <td className="py-3.5 px-4 text-center">
                       <span
                         className={`inline-block px-2.5 py-0.5 rounded text-xs font-black ${
@@ -356,7 +356,7 @@ export default function ScoreboardPage() {
                             : 'bg-red-100 text-red-800'
                         }`}
                       >
-                        Grade {dept.grade}
+                        {t('scoreboard.grade_label')} {dept.grade}
                       </span>
                     </td>
                   </tr>
@@ -375,14 +375,14 @@ export default function ScoreboardPage() {
             <span>{t('scoreboard.leaderboard_title')}</span>
           </h2>
           <p className="text-xs text-slate-500">
-            Citizens ranked strictly by points stored in the real database (+10 per verified report, +5 per confirmed fix).
+            {t('scoreboard.leaderboard_sub')}
           </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
           {leaderboard.length === 0 ? (
             <div className="p-8 text-center text-slate-500 text-xs">
-              No citizen points recorded yet. Be the first to report or confirm a fix!
+              {t('scoreboard.no_points')}
             </div>
           ) : (
             <div className="divide-y divide-slate-100">

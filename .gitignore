@@ -33,3 +33,6 @@ Thumbs.db
 # TypeScript cache
 *.tsbuildinfo
 next-env.d.ts
+
+# Photo verdicts local cache
+.photo_verdicts_cache.json

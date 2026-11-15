@@ -337,7 +337,7 @@ function IssueCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#1E3A8A] truncate">
-              {t(`categories.${issue.category}`, issue.category.replace('_', ' '))}
+              {t(`categories.${issue.category}`) || issue.category.replace('_', ' ')}
             </span>
             <span
               className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
@@ -348,7 +348,7 @@ function IssueCard({
                   : 'bg-green-100 text-green-800'
               }`}
             >
-              Score: {issue.score} ({t(`bands.${issue.priority_band.toLowerCase()}`, issue.priority_band)})
+              Score: {issue.score} ({t(`bands.${issue.priority_band.toLowerCase()}`) || issue.priority_band})
             </span>
           </div>
 
@@ -356,7 +356,7 @@ function IssueCard({
           <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{issue.reasons_text}</p>
 
           <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-500">
-            <span className="capitalize font-medium">{t('map.filter_status')}: {t(`statuses.${issue.status}`, issue.status.replace('_', ' '))}</span>
+            <span className="capitalize font-medium">{t('map.filter_status')}: {t(`statuses.${issue.status}`) || issue.status.replace('_', ' ')}</span>
             <Link
               href={`/issues/${issue.id}`}
               className="text-[#1E3A8A] font-bold hover:underline inline-flex items-center gap-0.5"
