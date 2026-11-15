@@ -1,0 +1,21 @@
+{
+  "name": "NagrikOne Civic Tracker",
+  "short_name": "NagrikOne",
+  "description": "Explainable, verified civic issue platform for Gurugram",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#1E3A8A",
+  "icons": [
+    {
+      "src": "/seed/photos/pothole.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "/seed/photos/pothole.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}
