@@ -20,14 +20,26 @@ export async function GET(
       return NextResponse.json({ success: true, issue: rpcData });
     }
 
-    // 2. Fallback query
-    let { data: issue, error: issueErr } = await supabase
-      .from('issues')
-      .select('*, issue_media(id, url, kind, created_at), wards(name), departments:assigned_dept(name)')
-      .eq('id', id)
-      .single();
+    // 2. Query issue details, timeline events, and confirmations concurrently
+    const [issueRes, eventsRes, confsRes] = await Promise.all([
+      supabase
+        .from('issues')
+        .select('*, issue_media(id, url, kind, created_at), wards(name), departments:assigned_dept(name), profiles:reporter_id(name)')
+        .eq('id', id)
+        .single(),
+      supabase
+        .from('issue_events')
+        .select('*')
+        .eq('issue_id', id)
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('confirmations')
+        .select('fixed, created_at, user_id')
+        .eq('issue_id', id),
+    ]);
 
-    if (issueErr || !issue) {
+    let issue = issueRes.data;
+    if (issueRes.error || !issue) {
       const basicFetch = await supabase
         .from('issues')
         .select('*')
@@ -40,14 +52,9 @@ export async function GET(
       return NextResponse.json({ error: 'Issue not found' }, { status: 404 });
     }
 
-    // Fetch timeline events from issue_events (001_schema) or status_history
-    let { data: history } = await supabase
-      .from('issue_events')
-      .select('*')
-      .eq('issue_id', id)
-      .order('created_at', { ascending: true });
-
-    if (!history || history.length === 0) {
+    // Timeline events fallback if issue_events is empty
+    let history = eventsRes.data || [];
+    if (history.length === 0) {
       const legacyHistory = await supabase
         .from('status_history')
         .select('*')
@@ -56,17 +63,61 @@ export async function GET(
       history = legacyHistory.data || [];
     }
 
-    // Fetch confirmations for verified resolved status check
-    const { data: confs } = await supabase
-      .from('confirmations')
-      .select('fixed')
-      .eq('issue_id', id)
-      .eq('fixed', true);
+    const confs = confsRes.data || [];
+
+    const isCitizenConfirmed = (confs || []).some((c: any) => c.fixed === true);
+    const isCitizenDisputed = (confs || []).some((c: any) => c.fixed === false);
 
     const isVerifiedResolved =
-      issue.status === 'resolved' &&
-      ((confs && confs.length > 0) ||
-        (history || []).some((h: any) => h.type === 'closed'));
+      issue.status === 'closed' ||
+      (issue.status === 'resolved' &&
+        (isCitizenConfirmed || (history || []).some((h: any) => h.type === 'closed')));
+
+    const resolvedEvent = (history || []).find((h: any) => h.type === 'resolved');
+    const officerName =
+      (issue.assigned_officer as any)?.name ||
+      resolvedEvent?.note?.match(/^([^.]+?) verified repairs/)?.[1] ||
+      (resolvedEvent ? 'Field Officer (GPS Verified)' : null);
+
+    const confirmationStatus = isVerifiedResolved || isCitizenConfirmed
+      ? 'confirmed_fixed'
+      : issue.status === 'reopened' || isCitizenDisputed
+      ? 'reopened_by_citizen'
+      : issue.status === 'resolved'
+      ? 'awaiting_confirmation'
+      : null;
+
+    const displayStatus = isVerifiedResolved || isCitizenConfirmed
+      ? 'Confirmed fixed'
+      : issue.status === 'reopened' || isCitizenDisputed
+      ? 'Reopened by citizen'
+      : issue.status === 'resolved'
+      ? 'Awaiting citizen confirmation'
+      : issue.status === 'in_progress'
+      ? 'In Progress'
+      : issue.status === 'assigned'
+      ? 'Assigned'
+      : issue.status === 'verified'
+      ? 'Verified'
+      : 'Reported';
+
+    // Check if requester has submitted confirmation
+    let userConfirmed = false;
+    let userConfirmationFixed: boolean | null = null;
+    const authHeader = req.headers.get('authorization');
+    if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
+      try {
+        const token = authHeader.substring(7).trim();
+        const { data: uData } = await supabase.auth.getUser(token);
+        if (uData?.user?.id) {
+          const userConf = (confs || []).find((c: any) => c.user_id === uData.user.id);
+          if (userConf) {
+            userConfirmed = true;
+            userConfirmationFixed = userConf.fixed;
+          }
+        }
+      } catch {}
+    }
 
     const coords = parsePostGISPoint(issue.geog || issue.location) || { lat: 28.4722, lng: 77.0871 };
     const beforePhoto = issue.issue_media?.find((m: any) => m.kind === 'before')?.url || issue.issue_media?.[0]?.url;
@@ -78,13 +129,14 @@ export async function GET(
       id: issue.id,
       category: issue.category,
       severity_level: issue.severity_user || issue.severity_level || 'moderate',
+      is_demo: Boolean(issue.is_demo || issue.reasoning_key?.is_demo || issue.description?.startsWith('[DEMO DATA]')),
       status: issue.status,
       verified_resolved: isVerifiedResolved,
-      display_status: isVerifiedResolved
-        ? 'Verified Resolved'
-        : issue.status === 'resolved'
-        ? 'Resolved (Pending Citizen Verification)'
-        : issue.status,
+      display_status: displayStatus,
+      confirmation_status: confirmationStatus,
+      resolving_officer_name: officerName,
+      user_confirmed: userConfirmed,
+      user_confirmation_fixed: userConfirmationFixed,
       description: issue.description,
       address: issue.address || 'Gurugram, Haryana',
       ward_id: issue.ward_id,
@@ -97,6 +149,9 @@ export async function GET(
       reasons_text: issue.reasoning_key?.reasoningSentence || issue.reasons_text || 'Calculated priority score based on location and severity.',
       unique_reporters: issue.unique_reporters || 1,
       reopen_count: issue.reopen_count || 0,
+      reporter_id: issue.reporter_id || null,
+      is_anonymous: Boolean(issue.is_anonymous),
+      reporter_name: issue.is_anonymous ? 'Citizen' : (issue.profiles?.name || 'Citizen'),
       created_at: issue.created_at,
       resolved_at: issue.resolved_at,
       lat: coords.lat,
@@ -107,12 +162,21 @@ export async function GET(
         id: h.id,
         issue_id: h.issue_id,
         status: h.type || h.status || 'reported',
+        role: h.role || 'system',
         note: h.note,
         created_at: h.created_at,
       })),
     };
 
-    return NextResponse.json({ success: true, issue: formattedIssue });
+    return NextResponse.json(
+      { success: true, issue: formattedIssue },
+      {
+        headers: {
+          'Cache-Control': 'no-store, max-age=0, must-revalidate',
+          'Pragma': 'no-cache',
+        },
+      }
+    );
   } catch (err: any) {
     console.error('Error fetching issue detail:', err);
     return NextResponse.json({ error: err.message || 'Failed to fetch issue' }, { status: 500 });

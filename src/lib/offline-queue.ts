@@ -1,5 +1,6 @@
 // src/lib/offline-queue.ts
 // IndexedDB client-side report queue for offline civic issue reporting
+import { supabase } from './supabase';
 
 const DB_NAME = 'nagrikone_offline_db';
 const STORE_NAME = 'queued_reports';
@@ -113,13 +114,19 @@ export async function removeQueuedReport(id: string): Promise<void> {
 /**
  * Attempt to drain and synchronize the offline queue when online
  */
-export async function syncOfflineQueue(): Promise<{ synced: number; failed: number }> {
+export async function syncOfflineQueue(): Promise<{ synced: number; failed: number; authRequired?: boolean }> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return { synced: 0, failed: 0 };
   }
 
   const queued = await getQueuedReports();
   if (queued.length === 0) return { synced: 0, failed: 0 };
+
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) {
+    // Session is invalid or user is logged out: do NOT drop the queue! Retain reports.
+    return { synced: 0, failed: 0, authRequired: true };
+  }
 
   let synced = 0;
   let failed = 0;
@@ -128,13 +135,19 @@ export async function syncOfflineQueue(): Promise<{ synced: number; failed: numb
     try {
       const res = await fetch('/api/reports/submit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify(item.payload),
       });
 
       if (res.ok) {
         await removeQueuedReport(item.id);
         synced++;
+      } else if (res.status === 401) {
+        // Session invalid: do not drop queue, prompt login
+        return { synced, failed, authRequired: true };
       } else {
         failed++;
       }

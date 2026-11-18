@@ -10,6 +10,24 @@ export async function POST(
     const { id } = await params;
     const supabase = getServiceSupabase();
 
+    // 0. Citizen Authentication Check (Login Required)
+    const authHeader = req.headers.get('authorization');
+    if (!authHeader || !authHeader.toLowerCase().startsWith('bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required: You must be logged in to upvote an issue.' },
+        { status: 401 }
+      );
+    }
+    const token = authHeader.substring(7).trim();
+    const { data: authData, error: authErr } = await supabase.auth.getUser(token);
+    if (authErr || !authData?.user) {
+      return NextResponse.json(
+        { error: 'Invalid or expired session. Please log in again.' },
+        { status: 401 }
+      );
+    }
+    const userId = authData.user.id;
+
     // 1. Fetch current issue
     const { data: issue, error: fetchErr } = await supabase
       .from('issues')
@@ -21,8 +39,23 @@ export async function POST(
       return NextResponse.json({ error: 'Issue not found' }, { status: 404 });
     }
 
-    if (issue.status === 'resolved') {
-      return NextResponse.json({ error: 'Cannot upvote a resolved issue' }, { status: 400 });
+    if (issue.status === 'resolved' || issue.status === 'closed') {
+      return NextResponse.json({ error: 'Cannot upvote a resolved or closed issue' }, { status: 400 });
+    }
+
+    // Check duplicate upvote by this user
+    const { data: existingUpvote } = await supabase
+      .from('upvotes')
+      .select('id')
+      .eq('issue_id', id)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (existingUpvote) {
+      return NextResponse.json(
+        { error: 'You have already upvoted this issue.' },
+        { status: 409 }
+      );
     }
 
     // 2. Increment unique reporters
@@ -52,10 +85,11 @@ export async function POST(
     const newScore = newScoreResult.total;
 
     // 4. Record upvote in upvotes table (001_schema)
-    const deviceHash = `upvote_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    const deviceHash = `user_${userId}`;
     try {
       await supabase.from('upvotes').insert({
         issue_id: id,
+        user_id: userId,
         device_hash: deviceHash,
       });
     } catch (upErr) {
@@ -83,6 +117,7 @@ export async function POST(
     try {
       await supabase.from('issue_events').insert({
         issue_id: id,
+        actor_id: userId,
         role: 'citizen',
         type: 'upvoted',
         note: `Citizen registered 'I am affected too' upvote. Priority score updated to ${newScore} (${newScoreResult.band}).`,

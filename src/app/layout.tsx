@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { I18nProvider } from '@/lib/i18n';
 import { PwaProvider } from '@/components/pwa/PwaProvider';
+import { ConfirmationBadgeProvider } from '@/context/ConfirmationBadgeContext';
 import { DesktopNavbar } from '@/components/layout/DesktopNavbar';
 import { MobileTabBar } from '@/components/layout/MobileTabBar';
 
@@ -30,16 +31,18 @@ export default function RootLayout({
       <body className="min-h-screen flex flex-col bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900">
         <PwaProvider>
           <I18nProvider>
-            {/* Desktop Top Navbar (>=768px) */}
-            <DesktopNavbar />
+            <ConfirmationBadgeProvider>
+              {/* Desktop Top Navbar (>=768px) */}
+              <DesktopNavbar />
 
-            {/* Main View Area with Mobile Bottom Padding */}
-            <main className="flex-1 pb-20 md:pb-0 flex flex-col">
-              {children}
-            </main>
+              {/* Main View Area with Mobile Bottom Padding */}
+              <main className="flex-1 pb-20 md:pb-0 flex flex-col">
+                {children}
+              </main>
 
-            {/* Mobile Bottom Tab Bar (<768px) */}
-            <MobileTabBar />
+              {/* Mobile Bottom Tab Bar (<768px) */}
+              <MobileTabBar />
+            </ConfirmationBadgeProvider>
           </I18nProvider>
         </PwaProvider>
       </body>

@@ -17,8 +17,11 @@ import {
   CopyPlus,
   Compass,
   Clock,
-  Layers
+  Layers,
+  ListChecks
 } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { useConfirmationBadge } from '@/context/ConfirmationBadgeContext';
 
 export default function HomePage() {
   const { t } = useTranslation();
@@ -30,6 +33,42 @@ export default function HomePage() {
     reopenRate: 0.0,
     activeIssues: 1
   });
+  const { needsConfirmationCount, setNeedsConfirmationCount } = useConfirmationBadge();
+  const [isLoggedIn, setIsLoggedIn] = React.useState(false);
+
+  React.useEffect(() => {
+    let isMounted = true;
+
+    async function checkSession() {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!isMounted) return;
+        setIsLoggedIn(Boolean(session));
+      } catch (e) {
+        if (isMounted) setIsLoggedIn(false);
+      }
+    }
+
+    checkSession();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!isMounted) return;
+      setIsLoggedIn(Boolean(session));
+    });
+
+    return () => {
+      isMounted = false;
+      subscription?.unsubscribe();
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await supabase.auth.signOut();
+    } catch {}
+    setIsLoggedIn(false);
+    setNeedsConfirmationCount(0);
+  };
 
   React.useEffect(() => {
     fetch('/api/scoreboard')
@@ -65,7 +104,25 @@ export default function HomePage() {
             NagrikOne
           </span>
         </div>
-        <LanguageDropdown />
+        <div className="flex items-center gap-2">
+          {isLoggedIn ? (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="text-xs font-semibold text-red-600 hover:text-red-700 px-2 py-1 rounded"
+            >
+              {t('nav.logout')}
+            </button>
+          ) : (
+            <Link
+              href="/login"
+              className="text-xs font-semibold text-[#1E3A8A] px-2 py-1"
+            >
+              {t('nav.login')}
+            </Link>
+          )}
+          <LanguageDropdown />
+        </div>
       </div>
 
       {/* 1. Hero Section */}
@@ -98,11 +155,16 @@ export default function HomePage() {
                 </Link>
 
                 <Link
-                  href="/map"
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-lg text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 font-medium text-base shadow-xs transition-colors touch-target"
+                  href={isLoggedIn ? '/my-issues' : '/login?redirect=/my-issues'}
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-lg text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 font-semibold text-base shadow-xs transition-colors touch-target relative"
                 >
-                  <MapPin className="w-4 h-4 text-slate-500" />
-                  <span>{t('hero.cta_map')}</span>
+                  <ListChecks className="w-5 h-5 text-[#1E3A8A]" />
+                  <span>{t('hero.cta_track_issues')}</span>
+                  {needsConfirmationCount > 0 && (
+                    <span className="inline-flex items-center justify-center px-2 py-0.5 text-xs font-extrabold bg-amber-500 text-white rounded-full ml-1">
+                      {needsConfirmationCount}
+                    </span>
+                  )}
                 </Link>
               </div>
             </div>

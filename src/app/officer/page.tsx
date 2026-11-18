@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useTranslation } from '@/lib/i18n';
 import {
   ShieldAlert,
@@ -67,6 +68,8 @@ interface OfficerIssue {
   escalation_level?: number;
   created_at: string;
   sla_hours?: number;
+  is_demo?: boolean;
+  reasoning_key?: any;
 }
 
 const DEPARTMENTS = [
@@ -98,6 +101,7 @@ const ESCALATION_LABELS: Record<number, { title: string; next: string; color: st
 
 export default function OfficerPage() {
   const { t } = useTranslation();
+  const router = useRouter();
   const [issues, setIssues] = useState<OfficerIssue[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -146,6 +150,10 @@ export default function OfficerPage() {
             .eq('id', session.user.id)
             .single();
           if (prof) {
+            if (prof.role === 'admin') {
+              router.push('/admin');
+              return;
+            }
             setOfficerProfile(prof);
           }
         } else {
@@ -168,7 +176,7 @@ export default function OfficerPage() {
     if (!sessionToken) return;
     setLoading(true);
     try {
-      const res = await fetch('/api/issues', {
+      const res = await fetch('/api/issues?limit=200', {
         headers: { Authorization: `Bearer ${sessionToken}` },
       });
       const data = await res.json();
@@ -216,6 +224,10 @@ export default function OfficerPage() {
           .eq('id', data.session.user.id)
           .single();
         if (prof) {
+          if (prof.role === 'admin') {
+            router.push('/admin');
+            return;
+          }
           setOfficerProfile(prof);
         }
         setLoginPassword('');
@@ -511,6 +523,10 @@ export default function OfficerPage() {
   };
 
   const filtered = issues.filter((iss) => {
+    // Field officers see ONLY issues assigned to them
+    if (officerProfile?.role === 'officer' && (!iss.assigned_to || iss.assigned_to !== officerProfile.id)) {
+      return false;
+    }
     if (filterStatus !== 'all' && iss.status !== filterStatus) return false;
     if (filterDept !== 'all' && iss.department_name !== filterDept) return false;
     return true;
@@ -788,7 +804,11 @@ export default function OfficerPage() {
       ) : filtered.length === 0 ? (
         <div className="p-12 text-center text-slate-500 bg-white rounded-xl border border-slate-200">
           <CheckCircle2 className="w-8 h-8 text-green-500 mx-auto mb-2" />
-          <p className="text-sm font-bold text-slate-800">No issues pending in this filter category</p>
+          <p className="text-sm font-bold text-slate-800">
+            {officerProfile?.role === 'officer'
+              ? 'Nothing is assigned yet. Your assigned issues will appear here once assigned by an administrator.'
+              : 'No issues pending in this filter category'}
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4">
@@ -843,6 +863,11 @@ export default function OfficerPage() {
                         <span className="text-xs font-extrabold uppercase tracking-wider text-[#1E3A8A]">
                           {issue.category.replace('_', ' ')}
                         </span>
+                        {(issue.is_demo || (issue as any).reasoning_key?.is_demo || issue.description?.startsWith('[DEMO DATA]')) && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                            Demo data
+                          </span>
+                        )}
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-black ${
                             isHigh
@@ -968,7 +993,7 @@ export default function OfficerPage() {
                         </button>
                       )}
 
-                      {issue.status === 'reported' && (
+                      {(issue.status === 'reported' || issue.status === 'assigned') && (
                         <button
                           type="button"
                           disabled={isUpdating}

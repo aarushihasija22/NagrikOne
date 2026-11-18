@@ -9,7 +9,7 @@ export async function POST(
   try {
     const { id } = await params;
     const body = await req.json();
-    const { fixed, notes, photoUrl, deviceHash } = body;
+    const { fixed, notes, photoUrl } = body;
 
     if (typeof fixed !== 'boolean') {
       return NextResponse.json(
@@ -20,27 +20,39 @@ export async function POST(
 
     const supabase = getServiceSupabase();
 
-    // 1. Identify Citizen (via auth token, body userId, or device hash)
-    let userId: string | null = body.userId || null;
+    // 1. Mandatory Citizen Authentication Check
     const authHeader = req.headers.get('authorization');
-    if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
-      const token = authHeader.substring(7).trim();
-      const { data: authData } = await supabase.auth.getUser(token);
-      if (authData?.user) {
-        userId = authData.user.id;
-      }
-    }
-
-    const citizenDeviceHash = deviceHash || req.headers.get('x-device-hash') || null;
-
-    if (!userId && !citizenDeviceHash) {
+    if (!authHeader || !authHeader.toLowerCase().startsWith('bearer ')) {
       return NextResponse.json(
-        { error: 'Citizen identification required: Please provide an authenticated session or device hash.' },
-        { status: 400 }
+        { error: 'Authentication required: You must be logged in to confirm or dispute this issue.' },
+        { status: 401 }
+      );
+    }
+    const token = authHeader.substring(7).trim();
+    const { data: authData, error: authErr } = await supabase.auth.getUser(token);
+    if (authErr || !authData?.user) {
+      return NextResponse.json(
+        { error: 'Invalid or expired session. Please log in again.' },
+        { status: 401 }
+      );
+    }
+    const userId = authData.user.id;
+
+    // 2. Staff Guard: Officers/Staff cannot confirm or dispute on citizens' behalf
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (profile && ['officer', 'dept_head', 'admin'].includes(profile.role)) {
+      return NextResponse.json(
+        { error: 'Officers and staff members cannot confirm or dispute resolutions on citizens\' behalf.' },
+        { status: 403 }
       );
     }
 
-    // 2. Fetch current issue
+    // 3. Fetch current issue
     const { data: issue, error: fetchErr } = await supabase
       .from('issues')
       .select('id, status, score, reopen_count, reporter_id, device_hash')
@@ -59,21 +71,36 @@ export async function POST(
       );
     }
 
-    // 3. One confirmation/dispute per citizen per issue check
-    let duplicateQuery = supabase
-      .from('confirmations')
-      .select('id, fixed')
-      .eq('issue_id', id);
+    // 4. Strict Eligibility Check: ONLY original reporter and merged reporters
+    const isOriginalReporter = (issue.reporter_id === userId);
 
-    if (userId && citizenDeviceHash) {
-      duplicateQuery = duplicateQuery.or(`user_id.eq.${userId},device_hash.eq.${citizenDeviceHash}`);
-    } else if (userId) {
-      duplicateQuery = duplicateQuery.eq('user_id', userId);
-    } else {
-      duplicateQuery = duplicateQuery.eq('device_hash', citizenDeviceHash);
+    let isMergedReporter = false;
+    if (!isOriginalReporter) {
+      const { data: childIssues } = await supabase
+        .from('issues')
+        .select('id')
+        .eq('parent_issue_id', id)
+        .eq('reporter_id', userId);
+
+      if (childIssues && childIssues.length > 0) {
+        isMergedReporter = true;
+      }
     }
 
-    const { data: existingConfirmations } = await duplicateQuery;
+    if (!isOriginalReporter && !isMergedReporter) {
+      return NextResponse.json(
+        { error: 'Forbidden: Only the original reporter and citizens whose reports were merged into this issue are eligible to confirm or dispute.' },
+        { status: 403 }
+      );
+    }
+
+    // 5. One confirmation/dispute per citizen per issue check
+    const { data: existingConfirmations } = await supabase
+      .from('confirmations')
+      .select('id, fixed')
+      .eq('issue_id', id)
+      .eq('user_id', userId);
+
     if (existingConfirmations && existingConfirmations.length > 0) {
       return NextResponse.json(
         {
@@ -84,11 +111,11 @@ export async function POST(
       );
     }
 
-    // 4. Record new confirmation entry in confirmations table
+    // 6. Record new confirmation entry in confirmations table
     const { error: insertErr } = await supabase.from('confirmations').insert({
       issue_id: id,
       user_id: userId,
-      device_hash: citizenDeviceHash,
+      device_hash: `user_${userId}`,
       fixed,
       photo_url: photoUrl || null,
     });
@@ -98,71 +125,53 @@ export async function POST(
       return NextResponse.json({ error: insertErr.message }, { status: 500 });
     }
 
-    const isReporter =
-      (userId && issue.reporter_id === userId) ||
-      (citizenDeviceHash && issue.device_hash === citizenDeviceHash);
-
     if (fixed) {
       // CITIZEN CONFIRMS RESOLUTION ("Yes, it's fixed"):
-      // "A 'Yes' confirmation closes the issue only if from the original reporter, or after 7 days without dispute."
-      let closed = false;
-      if (isReporter) {
-        closed = true;
+      // Reporter Yes closes the issue immediately; +5 points awarded
+      try {
         await supabase
           .from('issues')
-          .update({
-            status: 'closed',
-          })
+          .update({ status: 'closed' })
           .eq('id', id);
+      } catch {}
 
-        await supabase.from('issue_events').insert({
-          issue_id: id,
-          actor_id: userId,
-          role: 'citizen',
-          type: 'closed',
-          note: 'Original reporter confirmed satisfactory resolution. Issue officially closed.',
-        });
-      } else {
-        await supabase.from('issue_events').insert({
-          issue_id: id,
-          actor_id: userId,
-          role: 'citizen',
-          type: 'confirmed',
-          note: notes || 'Citizen confirmed that repairs were completed satisfactorily.',
-        });
-      }
+      await supabase.from('issue_events').insert({
+        issue_id: id,
+        actor_id: userId,
+        role: 'citizen',
+        type: 'closed',
+        note: notes || 'Citizen confirmed satisfactory resolution. Issue officially closed.',
+      });
 
-      // "Award +5 points for confirming a fix (not +10)."
+      // Award +5 points for confirming a fix
       let pointsAwarded = 0;
-      if (userId) {
-        try {
-          const { data: prof } = await supabase
-            .from('profiles')
-            .select('points')
-            .eq('id', userId)
-            .single();
+      try {
+        const { data: prof } = await supabase
+          .from('profiles')
+          .select('points')
+          .eq('id', userId)
+          .single();
 
-          if (prof) {
-            await supabase
-              .from('profiles')
-              .update({ points: (prof.points || 0) + 5 })
-              .eq('id', userId);
-            pointsAwarded = 5;
-          }
-        } catch {}
-      }
+        if (prof) {
+          await supabase
+            .from('profiles')
+            .update({ points: (prof.points || 0) + 5 })
+            .eq('id', userId);
+          pointsAwarded = 5;
+        }
+      } catch {}
 
       // Dispatch Lifecycle Notification: confirmed / closed
       try {
-        await sendNotification({
-          userId: issue.reporter_id,
-          issueId: id,
-          event: 'confirmed',
-          title: closed ? 'Resolution Confirmed & Closed' : 'Citizen Verification Recorded',
-          message: closed
-            ? 'Original reporter verified the repair. Issue is officially closed!'
-            : 'Citizen verified the repair. Thank you for your feedback!',
-        });
+        if (issue.reporter_id) {
+          await sendNotification({
+            userId: issue.reporter_id,
+            issueId: id,
+            event: 'confirmed',
+            title: 'Resolution Confirmed & Closed',
+            message: 'Original reporter verified the repair. Issue is officially closed! (+5 points awarded)',
+          });
+        }
       } catch (notifErr) {
         console.warn('Failed to dispatch confirm notification:', notifErr);
       }
@@ -170,59 +179,13 @@ export async function POST(
       return NextResponse.json({
         success: true,
         confirmed: true,
-        closed,
+        closed: true,
         pointsAwarded,
-        message: closed
-          ? 'Resolution verified by original reporter! Issue officially closed.'
-          : 'Thank you for verifying! Resolution confirmed.',
+        message: 'Resolution verified! Issue officially closed.',
       });
     } else {
       // CITIZEN DISPUTES ("No, still broken"):
-      // "Reopen triggers on the original reporter's 'No', OR when at least 2 distinct citizens report 'No'"
-      let shouldReopen = false;
-
-      if (isReporter) {
-        shouldReopen = true;
-      } else {
-        // Query distinct citizens who disputed
-        const { data: allDisputes } = await supabase
-          .from('confirmations')
-          .select('user_id, device_hash')
-          .eq('issue_id', id)
-          .eq('fixed', false);
-
-        const distinctCitizenKeys = new Set(
-          (allDisputes || []).map((d) => d.user_id || d.device_hash)
-        );
-
-        if (distinctCitizenKeys.size >= 2) {
-          shouldReopen = true;
-        }
-      }
-
-      if (!shouldReopen) {
-        // Dispute recorded, but threshold not yet met for non-reporter
-        await supabase.from('issue_events').insert({
-          issue_id: id,
-          actor_id: userId,
-          role: 'citizen',
-          type: 'dispute_recorded',
-          note: notes
-            ? `Citizen logged dispute: "${notes}". (1 of 2 required non-reporter disputes before automatic reopening).`
-            : 'Citizen logged dispute (1 of 2 required non-reporter disputes before automatic reopening).',
-        });
-
-        return NextResponse.json({
-          success: true,
-          confirmed: false,
-          reopened: false,
-          message:
-            'Dispute recorded. Issue requires either the original reporter or at least 2 distinct citizen disputes to reopen.',
-        });
-      }
-
-      // REOPEN TRIGGERED:
-      // "Award +5 per valid reopen, capped at +10 total reopen boost."
+      // Reporter No reopens immediately; +5 per reopen (capped at +10 max boost)
       const curReopen = issue.reopen_count || 0;
       const newReopenCount = curReopen + 1;
       let boost = 0;
@@ -260,13 +223,15 @@ export async function POST(
 
       // Dispatch Lifecycle Notification: reopened
       try {
-        await sendNotification({
-          userId: issue.reporter_id,
-          issueId: id,
-          event: 'reopened',
-          title: 'Issue Disputed & Reopened (+5 Boost)',
-          message: `Citizen reported the issue remains unresolved. Priority boosted by +${boost} to ${newScore}/100 and marked reopened.`,
-        });
+        if (issue.reporter_id) {
+          await sendNotification({
+            userId: issue.reporter_id,
+            issueId: id,
+            event: 'reopened',
+            title: 'Issue Disputed & Reopened (+5 Boost)',
+            message: `Citizen reported the issue remains unresolved. Priority boosted by +${boost} to ${newScore}/100 and marked reopened.`,
+          });
+        }
       } catch (notifErr) {
         console.warn('Failed to dispatch reopen notification:', notifErr);
       }

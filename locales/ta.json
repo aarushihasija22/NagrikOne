@@ -125,7 +125,18 @@
     "priority_boost_applied": "Priority Boost Applied",
     "view_issue_timeline": "View Issue & Timeline",
     "civic_intake": "குடிமக்கள் பிரச்சினை பதிவு",
-    "step_counter": "படி {step} / {total}"
+    "step_counter": "படி {step} / {total}",
+    "voice_start": "குரல் மூலம் தட்டச்சு",
+    "voice_listening": "கேட்கிறது... (நிறுத்த தட்டவும்)",
+    "voice_record_again": "மீண்டும் பதிவுசெய்",
+    "voice_stop": "நிறுத்து",
+    "voice_privacy": "குரல் தட்டச்சு உங்கள் உலாவியின் பேச்சு சேவையைப் பயன்படுத்துகிறது. NagrikOne எந்த ஆடியோவையும் சேமிக்காது.",
+    "voice_error_not_allowed": "மைக்ரோஃபோன் அனுமதி மறுக்கப்பட்டது.",
+    "voice_error_no_speech": "பேச்சு எதுவும் கண்டறியப்படவில்லை.",
+    "voice_error_network": "பிணையப் பிழை.",
+    "voice_error_language": "மொழி ஆதரிக்கப்படவில்லை.",
+    "voice_error_generic": "குரல் உள்ளீட்டுப் பிழை.",
+    "voice_char_limit_reached": "எழுத்து வரம்பு (280) எட்டப்பட்டது."
   },
   "categories": {
     "pothole": "குழி (சாலைக் குழி)",

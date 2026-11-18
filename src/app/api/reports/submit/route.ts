@@ -28,21 +28,59 @@ export async function POST(req: NextRequest) {
       deviceHash
     } = body;
 
+    const hideNamePublicly = Boolean(
+      body.hide_name_publicly ??
+      body.hideNamePublicly ??
+      isAnonymous ??
+      body.is_anonymous
+    );
+
+    const isTestSimulationAllowed =
+      process.env.ALLOW_TEST_SIMULATION === 'true' &&
+      Boolean(process.env.TEST_SIMULATION_TOKEN) &&
+      req.headers.get('x-test-simulation-token') === process.env.TEST_SIMULATION_TOKEN;
+
+    const simulateNoServiceKey = isTestSimulationAllowed && req.headers.get('x-simulate-no-service-key') === 'true';
+
+    if (simulateNoServiceKey || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      return NextResponse.json(
+        { error: 'Authoritative photo verdict verification error: SUPABASE_SERVICE_ROLE_KEY is missing. Authoritative photo verdict store cannot be accessed.' },
+        { status: 500 }
+      );
+    }
+
     const supabase = getServiceSupabase();
 
-    // 0. Citizen Identification (via auth token or device hash)
+    // 0. Citizen Identification (Mandatory authenticated session required)
     let userId: string | null = null;
+    let authUser: any = null;
     const authHeader = req.headers.get('authorization');
     if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
       const token = authHeader.substring(7).trim();
       const { data: authData } = await supabase.auth.getUser(token);
       if (authData?.user) {
         userId = authData.user.id;
+        authUser = authData.user;
       }
     }
     const citizenDeviceHash = deviceHash || req.headers.get('x-device-hash') || null;
 
-    // 1. Server-side Photo Hash Recomputation & Verification
+    if (!userId) {
+      return NextResponse.json(
+        { error: 'Authentication required: You must be logged in to submit a civic report.' },
+        { status: 401 }
+      );
+    }
+
+    // 1. Mandatory Photo Hash Verification
+    if (!photoHash) {
+      return NextResponse.json(
+        { error: 'Photo verification failed: Missing photo hash. Photo must be analyzed prior to report intake.' },
+        { status: 400 }
+      );
+    }
+
+    // 2. Server-side Photo Hash Recomputation & Tamper Detection
     // Recompute SHA-256 strictly from raw image bytes received in the request.
     let receivedImageBuffer: Buffer | null = null;
     if (photoUrl && typeof photoUrl === 'string') {
@@ -61,7 +99,7 @@ export async function POST(req: NextRequest) {
     let verifiedHash = photoHash;
     if (receivedImageBuffer && receivedImageBuffer.length > 0) {
       const computedHash = crypto.createHash('sha256').update(receivedImageBuffer).digest('hex');
-      if (photoHash && photoHash !== computedHash) {
+      if (photoHash !== computedHash) {
         return NextResponse.json(
           { error: 'Photo verification mismatch: Provided hash does not match uploaded image bytes.' },
           { status: 403 }
@@ -70,15 +108,33 @@ export async function POST(req: NextRequest) {
       verifiedHash = computedHash;
     }
 
-    // 1b. Server-side Photo Gate Enforcement (Trust No Client Verdict)
+    // 3. Lookup Authoritative Verdict from Supabase Store (Fail-Closed)
     // Look up verdict server-side strictly by verifiedHash. Body photoVerdict is untrusted.
-    const storedVerdictEntry = verifiedHash ? await getStoredPhotoVerdict(verifiedHash) : undefined;
+    let storedVerdictEntry;
+    try {
+      storedVerdictEntry = await getStoredPhotoVerdict(verifiedHash);
+    } catch (verdictErr: any) {
+      console.error('Authoritative photo verdict read failure:', verdictErr);
+      return NextResponse.json(
+        { error: `Authoritative photo verdict verification error: ${verdictErr.message}` },
+        { status: 500 }
+      );
+    }
+
     const serverVerdict = storedVerdictEntry?.verdict || null;
     const serverNeedsReview = storedVerdictEntry?.needsReview || false;
 
-    if (!serverVerdict || (serverVerdict !== 'pass' && serverVerdict !== 'soft_pass' && serverVerdict !== 'unchecked')) {
+    // Reject blocked photos or photos that have not been validated
+    if (!serverVerdict || serverVerdict === 'blocked') {
       return NextResponse.json(
         { error: 'Report rejected: Photo has not passed civic issue validation.' },
+        { status: 403 }
+      );
+    }
+
+    if (serverVerdict !== 'pass' && serverVerdict !== 'soft_pass' && serverVerdict !== 'unchecked') {
+      return NextResponse.json(
+        { error: 'Report rejected: Unrecognized photo verification status.' },
         { status: 403 }
       );
     }
@@ -259,11 +315,37 @@ export async function POST(req: NextRequest) {
           console.warn('Failed to record upvote on merge:', upErr);
         }
 
+        // Add child report in issues table linking to parent
+        try {
+          await supabase.from('issues').insert({
+            id: issueId,
+            parent_issue_id: parentIssueId,
+            reporter_id: userId,
+            category: mappedCategory,
+            severity_user: severityUser || 'moderate',
+            description: description || 'Merged duplicate report',
+            geog: pointWkt,
+            address: address || parentIssue.address || 'Gurugram, Haryana',
+            ward_id: targetWardId,
+            status: 'reported',
+            score: newScore,
+            score_breakdown: mergedScoreResult,
+            reasoning_key: { reasoningSentence: mergedScoreResult.reasoningSentence },
+            location_source: location?.source || 'manual',
+            location_verified: Boolean(locationVerified),
+            reopen_count: 0,
+            is_anonymous: Boolean(hideNamePublicly),
+            photo_hash: verifiedHash,
+          });
+        } catch (childErr) {
+          console.warn('Failed to insert child issue on merge:', childErr);
+        }
+
         // Add child report if legacy table exists
         try {
           await supabase.from('reports').insert({
             issue_id: parentIssueId,
-            is_anonymous: Boolean(isAnonymous),
+            is_anonymous: Boolean(hideNamePublicly),
             on_behalf: false,
             description: description || 'Merged duplicate report',
             photo_url: permanentPhotoUrl,
@@ -330,7 +412,7 @@ export async function POST(req: NextRequest) {
 
         // Award citizen points for supporting report (+2 points)
         let pointsAwarded = 0;
-        if (userId && !isAnonymous) {
+        if (userId) {
           try {
             const { data: prof } = await supabase.from('profiles').select('points').eq('id', userId).single();
             if (prof) {
@@ -361,6 +443,60 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Ensure profile row exists for this authenticated user to satisfy issues_reporter_id_fkey
+    const { data: existingProfile, error: profileFetchErr } = await supabase
+      .from('profiles')
+      .select('id, role')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (profileFetchErr) {
+      console.error('[Submit Report] Error verifying profile existence:', profileFetchErr);
+      return NextResponse.json(
+        { error: `Database error verifying user profile: ${profileFetchErr.message}` },
+        { status: 500 }
+      );
+    }
+
+    if (!existingProfile) {
+      // Test support to verify that profile creation failure halts report submission (strictly token-gated)
+      if (isTestSimulationAllowed && req.headers.get('x-test-fail-profile-creation') === 'true') {
+        return NextResponse.json(
+          { error: 'Failed to create user profile: Database error (simulated profile creation failure).' },
+          { status: 500 }
+        );
+      }
+
+      const meta = authUser?.user_metadata || {};
+      const isPhoneLogin = meta.is_phone_login || Boolean(meta.phone);
+      const phoneVal = meta.phone || null;
+      const citizenName =
+        meta.display_name ||
+        meta.name ||
+        (phoneVal ? `Citizen (${phoneVal})` : (authUser?.email?.split('@')[0] || 'Citizen'));
+      const emailVal = isPhoneLogin || authUser?.email?.endsWith('.local') ? null : (authUser?.email || null);
+
+      const { data: createdProfile, error: createProfileErr } = await supabase
+        .from('profiles')
+        .insert({
+          id: userId,
+          role: 'citizen',
+          name: citizenName,
+          phone: phoneVal,
+          email: emailVal,
+        })
+        .select('id, role')
+        .single();
+
+      if (createProfileErr || !createdProfile) {
+        console.error('[Submit Report] Failed to create missing profile for authenticated user:', createProfileErr);
+        return NextResponse.json(
+          { error: `Failed to create user profile: ${createProfileErr?.message || 'Profile could not be created.'}` },
+          { status: 500 }
+        );
+      }
+    }
+
     // NEW ISSUE CREATION WORKFLOW (001_schema Compliant):
     const { data: insertedIssue, error: issueErr } = await supabase
       .from('issues')
@@ -371,7 +507,7 @@ export async function POST(req: NextRequest) {
         severity_ai: severityAi || null,
         category_ai: categoryAi || null,
         category_match: categoryMatch || 'unchecked',
-        photo_verdict: serverVerdict || 'pass',
+        photo_verdict: serverVerdict || 'unchecked',
         description: description || '',
         geog: pointWkt,
         address: address || 'Gurugram, Haryana',
@@ -383,11 +519,11 @@ export async function POST(req: NextRequest) {
         reasoning_key: { reasoningSentence: scoreResult.reasoningSentence },
         location_source: location.source || 'manual',
         location_verified: Boolean(locationVerified),
-        needs_review: serverNeedsReview || serverVerdict === 'soft_pass' || categoryMatch === 'mismatch',
+        needs_review: serverNeedsReview || serverVerdict === 'unchecked' || serverVerdict === 'soft_pass' || categoryMatch === 'mismatch',
         reopen_count: 0,
-        reporter_id: isAnonymous ? null : userId,
+        reporter_id: userId,
         device_hash: citizenDeviceHash,
-        is_anonymous: Boolean(isAnonymous),
+        is_anonymous: Boolean(hideNamePublicly),
       })
       .select()
       .single();
@@ -399,7 +535,7 @@ export async function POST(req: NextRequest) {
 
     // Award citizen points for verified reporting (+10 points)
     let pointsAwarded = 0;
-    if (userId && !isAnonymous) {
+    if (userId) {
       try {
         const { data: prof } = await supabase.from('profiles').select('points').eq('id', userId).single();
         if (prof) {
@@ -428,7 +564,7 @@ export async function POST(req: NextRequest) {
     try {
       await supabase.from('reports').insert({
         issue_id: issueId,
-        is_anonymous: Boolean(isAnonymous),
+        is_anonymous: Boolean(hideNamePublicly),
         on_behalf: false,
         description: description || '',
         photo_url: permanentPhotoUrl,
@@ -489,7 +625,7 @@ export async function POST(req: NextRequest) {
       score_breakdown: scoreResult,
       location_verified: locationVerified,
       distance_to_photo: distanceToPhoto,
-      needs_review: serverNeedsReview || serverVerdict === 'soft_pass' || categoryMatch === 'mismatch',
+      needs_review: serverNeedsReview || serverVerdict === 'unchecked' || serverVerdict === 'soft_pass' || categoryMatch === 'mismatch',
     };
 
     return NextResponse.json({

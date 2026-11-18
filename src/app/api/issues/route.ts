@@ -9,13 +9,16 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const status = searchParams.get('status');
     const category = searchParams.get('category');
-    const limit = parseInt(searchParams.get('limit') || '100', 10);
+    const page = parseInt(searchParams.get('page') || '1', 10);
+    const limit = Math.min(1000, parseInt(searchParams.get('limit') || '100', 10));
+    const offset = Math.max(0, (page - 1) * limit);
 
     let query = supabase
       .from('issues')
-      .select('*, issue_media(url, kind), wards(name)')
+      .select('*, issue_media(url, kind), wards(name)', { count: 'exact' })
+      .is('parent_issue_id', null)
       .order('score', { ascending: false })
-      .limit(limit);
+      .range(offset, offset + limit - 1);
 
     if (status && status !== 'all') {
       query = query.eq('status', status);
@@ -24,15 +27,11 @@ export async function GET(req: NextRequest) {
       query = query.eq('category', category);
     }
 
-    let { data: rawIssues, error } = await query;
+    const { data: rawIssues, error, count: totalCount } = await query;
 
-    // Fallback if 001_schema is slightly different
     if (error) {
-      const fallbackQuery = await supabase
-        .from('issues')
-        .select('*')
-        .limit(limit);
-      rawIssues = fallbackQuery.data;
+      console.error('Database query error in /api/issues:', error);
+      return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
     const issues = (rawIssues || []).map((issue: any) => {
@@ -55,16 +54,27 @@ export async function GET(req: NextRequest) {
         lat: coords.lat,
         lng: coords.lng,
         photo_url: photoUrl,
+        ward_id: issue.ward_id,
         ward_name: issue.wards?.name || `Ward ${issue.ward_id || 12}`,
+        assigned_to: issue.assigned_to || null,
+        assigned_dept: issue.assigned_dept || null,
         reopen_count: issue.reopen_count || 0,
         unique_reporters: issue.score_breakdown?.frequency ? Math.max(1, Math.round(issue.score_breakdown.frequency / 3)) : 1,
+        is_demo: Boolean(issue.is_demo || issue.reasoning_key?.is_demo || issue.description?.startsWith('[DEMO DATA]')),
         created_at: issue.created_at,
         updated_at: issue.updated_at,
         resolved_at: issue.resolved_at,
       };
     });
 
-    return NextResponse.json({ success: true, count: issues.length, issues });
+    return NextResponse.json({
+      success: true,
+      count: issues.length,
+      total: totalCount ?? issues.length,
+      page,
+      limit,
+      issues,
+    });
   } catch (err: any) {
     console.error('Issues API handler error:', err);
     return NextResponse.json({ error: err.message || 'Failed to fetch issues' }, { status: 500 });

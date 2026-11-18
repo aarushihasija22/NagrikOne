@@ -3,7 +3,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useTranslation } from '@/lib/i18n';
+import { supabase } from '@/lib/supabase';
 import {
   extractExifGps,
   processAndBurnGeotag,
@@ -62,9 +64,60 @@ const CIVIC_CATEGORIES: { id: CivicCategory; icon: string; nameKey: string }[] =
 
 export default function ReportWizardPage() {
   const { t, language } = useTranslation();
+  const router = useRouter();
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
 
   // Wizard Step (1 to 4, 5 is Success)
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+
+  // Authentication Guard & Draft Restoration
+  useEffect(() => {
+    let isMounted = true;
+
+    async function checkAuth() {
+      try {
+        const { data: { session }, error } = await supabase.auth.getSession();
+        if ((error || !session) && isMounted) {
+          router.push('/login?redirect=/report');
+          return;
+        }
+        if (session && isMounted) {
+          setSessionToken(session.access_token);
+        }
+
+        try {
+          const savedDraft = localStorage.getItem('nagrikone_report_draft');
+          if (savedDraft && isMounted) {
+            const parsed = JSON.parse(savedDraft);
+            if (parsed.description) setDescription(parsed.description);
+            if (parsed.category) setCategory(parsed.category);
+            if (parsed.severityUser) setSeverityUser(parsed.severityUser);
+            if (parsed.address) setAddress(parsed.address);
+            if (parsed.isAnonymous !== undefined) setIsAnonymous(parsed.isAnonymous);
+          }
+        } catch {}
+      } catch (err) {
+        console.error('Report auth check error:', err);
+        if (isMounted) router.push('/login?redirect=/report');
+      }
+    }
+
+    checkAuth();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!isMounted) return;
+      if (session) {
+        setSessionToken(session.access_token);
+      } else {
+        router.push('/login?redirect=/report');
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      subscription?.unsubscribe();
+    };
+  }, [router]);
 
   // Device detection: Mobile (coarse pointer / touch) vs Desktop
   const [isMobile, setIsMobile] = useState(false);
@@ -81,6 +134,7 @@ export default function ReportWizardPage() {
   const [aiAnalysis, setAiAnalysis] = useState<any>(null);
   const [photoBlocked, setPhotoBlocked] = useState(false);
   const [photoBlockReason, setPhotoBlockReason] = useState<string | null>(null);
+  const [photoAnalysisError, setPhotoAnalysisError] = useState<string | null>(null);
 
   // Step 2: Location State
   // Default centered near Gurugram DLF Phase 4
@@ -110,6 +164,62 @@ export default function ReportWizardPage() {
   const [severityAi, setSeverityAi] = useState<SeverityLevel | null>(null);
   const [description, setDescription] = useState('');
   const [isListeningVoice, setIsListeningVoice] = useState(false);
+  const [voiceState, setVoiceState] = useState<'idle' | 'listening' | 'recorded'>('idle');
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [isSpeechSupported, setIsSpeechSupported] = useState(false);
+
+  const recognitionRef = useRef<any>(null);
+  const basePrefixRef = useRef<string>('');
+  const lastDictatedSegmentRef = useRef<string>('');
+  const prevLangRef = useRef<string>(language);
+
+  // Check speech recognition browser support on client
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const SpeechRecognition =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      setIsSpeechSupported(Boolean(SpeechRecognition));
+    }
+  }, []);
+
+  // Voice allowed only for supported browsers and en/hi languages
+  const isVoiceAllowed = isSpeechSupported && (language === 'en' || language === 'hi');
+
+  // Stop recognition if language changes while recording
+  useEffect(() => {
+    if (prevLangRef.current !== language) {
+      prevLangRef.current = language;
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.onstart = null;
+          recognitionRef.current.onend = null;
+          recognitionRef.current.onerror = null;
+          recognitionRef.current.onresult = null;
+          recognitionRef.current.abort();
+        } catch {}
+        recognitionRef.current = null;
+        setIsListeningVoice(false);
+        setVoiceState('idle');
+      }
+      setVoiceError(null);
+    }
+  }, [language]);
+
+  // Clean up recognition on unmount
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.onstart = null;
+          recognitionRef.current.onend = null;
+          recognitionRef.current.onerror = null;
+          recognitionRef.current.onresult = null;
+          recognitionRef.current.abort();
+        } catch {}
+        recognitionRef.current = null;
+      }
+    };
+  }, []);
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [onBehalf, setOnBehalf] = useState(false);
 
@@ -197,6 +307,10 @@ export default function ReportWizardPage() {
       setLocationSource(source);
       setLocationVerified(geotag.verified);
 
+      setPhotoAnalysisError(null);
+      setPhotoBlocked(false);
+      setPhotoBlockReason(null);
+
       // 2. Client-side Canvas Compression & Geotag Watermarking
       const processed = await processAndBurnGeotag(file, geotag);
       setProcessedPhoto(processed);
@@ -212,6 +326,13 @@ export default function ReportWizardPage() {
       });
 
       const analysis = await analysisRes.json();
+
+      if (!analysisRes.ok || analysis.error) {
+        setPhotoAnalysisError(analysis.error || 'AI photo analysis is temporarily unavailable. Please tap Retry.');
+        setIsAnalyzingPhoto(false);
+        return;
+      }
+
       setAiAnalysis(analysis);
 
       if (analysis.photo_verdict === 'blocked') {
@@ -219,10 +340,14 @@ export default function ReportWizardPage() {
         setPhotoBlockReason(analysis.reject_reason || 'not_civic');
       } else {
         // Pre-select category and severity if recognized
-        if (analysis.category && analysis.category !== 'other' && analysis.category !== 'none') {
-          setCategory(analysis.category as CivicCategory);
-          setDetectedCategory(analysis.category);
-          setCategoryMatchStatus('match');
+        if (analysis.category && analysis.category !== 'none') {
+          if (analysis.category !== 'other') {
+            setCategory(analysis.category as CivicCategory);
+            setDetectedCategory(analysis.category);
+            setCategoryMatchStatus('match');
+          } else {
+            setDetectedCategory('other');
+          }
         }
 
         if (analysis.severity === 1) setSeverityUser('minor');
@@ -235,8 +360,65 @@ export default function ReportWizardPage() {
       }
     } catch (err: any) {
       console.error('Error processing photo:', err);
-      // Fallback per spec: do not punish citizens
-      setCategory('other');
+      setPhotoAnalysisError('Network error while analyzing photo. Please tap Retry.');
+    } finally {
+      setIsAnalyzingPhoto(false);
+    }
+  };
+
+  // Re-run AI analysis on already-processed photo if transient error occurs
+  const handleRetryAnalysis = async () => {
+    if (!processedPhoto) return;
+    setIsAnalyzingPhoto(true);
+    setPhotoAnalysisError(null);
+    setPhotoBlocked(false);
+    setPhotoBlockReason(null);
+
+    try {
+      const analysisRes = await fetch('/api/analyze-photo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image: processedPhoto.dataUrl,
+          mimeType: 'image/jpeg'
+        })
+      });
+
+      const analysis = await analysisRes.json();
+
+      if (!analysisRes.ok || analysis.error) {
+        setPhotoAnalysisError(analysis.error || 'AI photo analysis is temporarily unavailable. Please tap Retry.');
+        setIsAnalyzingPhoto(false);
+        return;
+      }
+
+      setAiAnalysis(analysis);
+
+      if (analysis.photo_verdict === 'blocked') {
+        setPhotoBlocked(true);
+        setPhotoBlockReason(analysis.reject_reason || 'not_civic');
+      } else {
+        if (analysis.category && analysis.category !== 'none') {
+          if (analysis.category !== 'other') {
+            setCategory(analysis.category as CivicCategory);
+            setDetectedCategory(analysis.category);
+            setCategoryMatchStatus('match');
+          } else {
+            setDetectedCategory('other');
+          }
+        }
+
+        if (analysis.severity === 1) setSeverityUser('minor');
+        else if (analysis.severity === 2) setSeverityUser('moderate');
+        else if (analysis.severity === 3) setSeverityUser('dangerous');
+
+        if (analysis.severity) {
+          setSeverityAi(analysis.severity === 1 ? 'minor' : analysis.severity === 2 ? 'moderate' : 'dangerous');
+        }
+      }
+    } catch (err: any) {
+      console.error('Error retrying photo analysis:', err);
+      setPhotoAnalysisError('Network error while analyzing photo. Please tap Retry.');
     } finally {
       setIsAnalyzingPhoto(false);
     }
@@ -295,38 +477,172 @@ export default function ReportWizardPage() {
     }
   };
 
-  // Web Speech API Voice Input
-  const toggleVoiceInput = () => {
+  // Stop Voice Recognition
+  const stopVoiceRecognition = () => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        try {
+          recognitionRef.current.abort();
+        } catch {}
+      }
+    }
+    setIsListeningVoice(false);
+    if (lastDictatedSegmentRef.current && lastDictatedSegmentRef.current.trim().length > 0) {
+      setVoiceState('recorded');
+    } else {
+      setVoiceState('idle');
+    }
+  };
+
+  // Toggle Voice Recognition (Idle -> Start, Listening -> Stop, Recorded -> Record again)
+  const handleVoiceToggle = () => {
+    setVoiceError(null);
+
+    // If currently listening, stop
+    if (voiceState === 'listening' || isListeningVoice) {
+      stopVoiceRecognition();
+      return;
+    }
+
+    if (!isVoiceAllowed) return;
+
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      alert('Speech recognition is not supported in this browser.');
+    if (!SpeechRecognition) return;
+
+    // Abort any existing instance
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+      } catch {}
+      recognitionRef.current = null;
+    }
+
+    // Determine prefix base
+    let currentDesc = description;
+    const prevSeg = lastDictatedSegmentRef.current;
+
+    // "Record again" replaces only the previous dictated segment
+    if (voiceState === 'recorded' && prevSeg && currentDesc.includes(prevSeg)) {
+      const idx = currentDesc.lastIndexOf(prevSeg);
+      currentDesc = (currentDesc.slice(0, idx) + currentDesc.slice(idx + prevSeg.length)).trim();
+    }
+
+    const basePrefix = currentDesc ? (currentDesc.endsWith(' ') ? currentDesc : currentDesc + ' ') : '';
+    basePrefixRef.current = basePrefix;
+    lastDictatedSegmentRef.current = '';
+
+    // Check character limit
+    if (basePrefix.length >= 280) {
+      setVoiceError(t('report.voice_char_limit_reached'));
       return;
     }
 
-    if (isListeningVoice) {
-      setIsListeningVoice(false);
+    let recognition: any;
+    try {
+      recognition = new SpeechRecognition();
+    } catch {
+      setVoiceError(t('report.voice_error_generic'));
       return;
     }
 
-    const recognition = new SpeechRecognition();
+    recognitionRef.current = recognition;
     recognition.lang = language === 'hi' ? 'hi-IN' : 'en-IN';
-    recognition.continuous = false;
-    recognition.interimResults = false;
+    recognition.continuous = true;
+    recognition.interimResults = true;
 
-    recognition.onstart = () => setIsListeningVoice(true);
-    recognition.onend = () => setIsListeningVoice(false);
-    recognition.onerror = () => setIsListeningVoice(false);
-    recognition.onresult = (e: any) => {
-      const transcript = e.results[0][0].transcript;
-      setDescription((prev) => (prev ? prev + ' ' + transcript : transcript).slice(0, 280));
+    recognition.onstart = () => {
+      setIsListeningVoice(true);
+      setVoiceState('listening');
+      setVoiceError(null);
     };
 
-    recognition.start();
+    recognition.onresult = (event: any) => {
+      let fullTranscript = '';
+      for (let i = 0; i < event.results.length; ++i) {
+        const piece = event.results[i][0]?.transcript || '';
+        if (piece) {
+          fullTranscript += (fullTranscript ? ' ' : '') + piece.trim();
+        }
+      }
+
+      const availableChars = Math.max(0, 280 - basePrefixRef.current.length);
+      let dictatedText = fullTranscript.trim();
+
+      if (dictatedText.length >= availableChars) {
+        dictatedText = dictatedText.slice(0, availableChars);
+        const combined = basePrefixRef.current + dictatedText;
+        setDescription(combined);
+        lastDictatedSegmentRef.current = dictatedText;
+        setVoiceError(t('report.voice_char_limit_reached'));
+        try {
+          recognition.stop();
+        } catch {}
+        return;
+      }
+
+      const combined = basePrefixRef.current + dictatedText;
+      setDescription(combined);
+      lastDictatedSegmentRef.current = dictatedText;
+    };
+
+    recognition.onerror = (event: any) => {
+      const errType = event?.error;
+      if (errType === 'not-allowed') {
+        setVoiceError(t('report.voice_error_not_allowed'));
+      } else if (errType === 'no-speech') {
+        setVoiceError(t('report.voice_error_no_speech'));
+      } else if (errType === 'network') {
+        setVoiceError(t('report.voice_error_network'));
+      } else if (errType === 'language-not-supported') {
+        setVoiceError(t('report.voice_error_language'));
+      } else if (errType !== 'aborted') {
+        setVoiceError(t('report.voice_error_generic'));
+      }
+      setIsListeningVoice(false);
+      recognitionRef.current = null;
+      if (lastDictatedSegmentRef.current && lastDictatedSegmentRef.current.trim().length > 0) {
+        setVoiceState('recorded');
+      } else {
+        setVoiceState('idle');
+      }
+    };
+
+    recognition.onend = () => {
+      setIsListeningVoice(false);
+      recognitionRef.current = null;
+      if (lastDictatedSegmentRef.current && lastDictatedSegmentRef.current.trim().length > 0) {
+        setVoiceState('recorded');
+      } else {
+        setVoiceState('idle');
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      setIsListeningVoice(false);
+      recognitionRef.current = null;
+      setVoiceState('idle');
+      setVoiceError(t('report.voice_error_generic'));
+    }
   };
 
   // Submit Report
   const handleSubmitReport = async () => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onstart = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.abort();
+      } catch {}
+      recognitionRef.current = null;
+      setIsListeningVoice(false);
+    }
     if (!processedPhoto) return;
     setIsSubmitting(true);
 
@@ -351,6 +667,8 @@ export default function ReportWizardPage() {
       address,
       wardId: 'a1111111-1111-1111-1111-111111111111',
       isAnonymous,
+      hide_name_publicly: isAnonymous,
+      hideNamePublicly: isAnonymous,
       parentIssueId
     };
 
@@ -380,14 +698,30 @@ export default function ReportWizardPage() {
     }
 
     try {
+      let token = sessionToken;
+      if (!token) {
+        const { data: { session } } = await supabase.auth.getSession();
+        token = session?.access_token || null;
+      }
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
       const res = await fetch('/api/reports/submit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(reportPayload)
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Submission failed');
+
+      // Clear persisted draft
+      try {
+        localStorage.removeItem('nagrikone_report_draft');
+      } catch {}
 
       if (data.merged) {
         setMergedResult({
@@ -604,8 +938,47 @@ export default function ReportWizardPage() {
                 </div>
               )}
 
+              {/* AI Analysis Error / Retry Banner */}
+              {!isAnalyzingPhoto && photoAnalysisError && (
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-3">
+                  <div className="flex items-start gap-2.5 text-amber-900">
+                    <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-sm font-bold text-amber-950">
+                        {photoAnalysisError}
+                      </p>
+                      <p className="text-xs text-amber-800 mt-1">
+                        We could not verify the civic issue category due to a temporary service issue. Please tap Retry to verify again.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRetryAnalysis}
+                      className="flex-1 py-2 px-4 rounded-lg bg-[#1E3A8A] hover:bg-[#1D4ED8] text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 touch-target"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Retry Analysis</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedFile(null);
+                        setProcessedPhoto(null);
+                        setPhotoAnalysisError(null);
+                      }}
+                      className="py-2 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-colors touch-target"
+                    >
+                      Change Photo
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* AI Photo Passed: Detected Category Chip */}
-              {!isAnalyzingPhoto && !photoBlocked && (
+              {!isAnalyzingPhoto && !photoBlocked && !photoAnalysisError && (
                 <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-green-50 border border-green-200 rounded-xl">
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0" />
@@ -614,7 +987,9 @@ export default function ReportWizardPage() {
                         {t('report.detected_category')}
                       </span>
                       <span className="text-sm font-extrabold text-slate-900 capitalize">
-                        {detectedCategory ? detectedCategory.replace('_', ' ') : 'Civic Issue'}
+                        {detectedCategory && detectedCategory !== 'other'
+                          ? (t(`categories.${detectedCategory}`) || detectedCategory.replace('_', ' '))
+                          : (t(`categories.${category}`) || category.replace('_', ' '))}
                       </span>
                     </div>
                   </div>
@@ -624,6 +999,7 @@ export default function ReportWizardPage() {
                     onClick={() => {
                       setSelectedFile(null);
                       setProcessedPhoto(null);
+                      setPhotoAnalysisError(null);
                     }}
                     className="text-xs text-slate-500 hover:text-slate-800 font-medium underline"
                   >
@@ -638,7 +1014,7 @@ export default function ReportWizardPage() {
           <div className="flex justify-end pt-2">
             <button
               type="button"
-              disabled={!processedPhoto || isAnalyzingPhoto || photoBlocked}
+              disabled={!processedPhoto || isAnalyzingPhoto || photoBlocked || Boolean(photoAnalysisError)}
               onClick={() => setStep(2)}
               className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-[#1E3A8A] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-sm shadow-xs transition-all touch-target"
             >
@@ -910,33 +1286,91 @@ export default function ReportWizardPage() {
           </div>
 
           {/* Voice-Enabled Description Input */}
+          {/* Description & Voice Input */}
           <div>
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
               <label className="block text-xs font-bold text-slate-800">
                 {t('report.description_label')}
               </label>
-              <button
-                type="button"
-                onClick={toggleVoiceInput}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold transition-colors ${
-                  isListeningVoice ? 'bg-red-100 text-red-700 animate-pulse' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {isListeningVoice ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                <span>{isListeningVoice ? 'Listening...' : 'Voice Input'}</span>
-              </button>
+              {isVoiceAllowed && (
+                <button
+                  type="button"
+                  data-testid="voice-input-btn"
+                  onClick={handleVoiceToggle}
+                  aria-label={
+                    voiceState === 'listening'
+                      ? t('report.voice_listening')
+                      : voiceState === 'recorded'
+                      ? t('report.voice_record_again')
+                      : t('report.voice_start')
+                  }
+                  title={
+                    voiceState === 'listening'
+                      ? t('report.voice_listening')
+                      : voiceState === 'recorded'
+                      ? t('report.voice_record_again')
+                      : t('report.voice_start')
+                  }
+                  className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all border select-none ${
+                    voiceState === 'listening'
+                      ? 'bg-rose-50 border-rose-300 text-rose-700 shadow-sm animate-pulse'
+                      : voiceState === 'recorded'
+                      ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                      : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  {voiceState === 'listening' ? (
+                    <>
+                      <span className="relative flex h-2.5 w-2.5 mr-0.5">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-600"></span>
+                      </span>
+                      <MicOff className="w-4 h-4 text-rose-600" />
+                      <span>{t('report.voice_stop')}</span>
+                    </>
+                  ) : voiceState === 'recorded' ? (
+                    <>
+                      <RotateCcw className="w-4 h-4 text-amber-700" />
+                      <span>{t('report.voice_record_again')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-4 h-4 text-slate-600" />
+                      <span>{t('report.voice_start')}</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
             <textarea
               rows={3}
               maxLength={280}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                if (voiceError) setVoiceError(null);
+              }}
               placeholder={t('report.description_placeholder')}
               className="w-full px-3 py-2 border border-slate-300 rounded-md text-sm focus:ring-2 focus:ring-[#1E3A8A] focus:outline-none"
             />
-            <div className="text-right text-[11px] text-slate-400 mt-0.5">
-              {description.length}/280 chars
+            <div className="flex items-center justify-between mt-1 text-[11px] text-slate-400">
+              <span className="font-mono">{description.length}/280 chars</span>
             </div>
+            {isVoiceAllowed && (
+              <p className="text-[11px] text-slate-500 mt-1 leading-tight flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>{t('report.voice_privacy')}</span>
+              </p>
+            )}
+            {voiceError && (
+              <div
+                role="alert"
+                className="mt-1.5 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-start gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <span>{voiceError}</span>
+              </div>
+            )}
           </div>
 
           {/* Anonymous Reporting Toggle */}
@@ -1008,7 +1442,7 @@ export default function ReportWizardPage() {
               <div className="pt-1 flex items-center gap-2 text-[11px] text-slate-500">
                 <span>{wardName}</span>
                 <span>&bull;</span>
-                <span>{isAnonymous ? 'Anonymous Reporter' : 'Citizen Verified'}</span>
+                <span>{isAnonymous ? 'Name Hidden Publicly' : 'Citizen Verified'}</span>
               </div>
             </div>
           </div>

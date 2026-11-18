@@ -7,37 +7,35 @@ export async function GET(req: NextRequest) {
   try {
     const supabase = getServiceSupabase();
 
-    // 1. Fetch live wards from public.wards
-    const { data: wards, error: wardsErr } = await supabase
-      .from('wards')
-      .select('id, name, population_sim, reports_per_1000, old_infra, density_band')
-      .order('name');
+    // 1. Fetch live wards, departments, issues, and leaderboard profiles concurrently
+    const [wardsRes, deptsRes, issuesRes, profsRes] = await Promise.all([
+      supabase
+        .from('wards')
+        .select('id, name, population_sim, reports_per_1000, old_infra, density_band')
+        .order('name'),
+      supabase
+        .from('departments')
+        .select('id, name, categories')
+        .order('name'),
+      supabase
+        .from('issues')
+        .select('id, category, ward_id, assigned_dept, status, score, reopen_count, created_at, resolved_at, sla_due_at, reporter_id'),
+      supabase
+        .from('profiles')
+        .select('id, name, points, role, ward_id')
+        .order('points', { ascending: false })
+        .limit(10),
+    ]);
 
-    if (wardsErr) throw wardsErr;
+    if (wardsRes.error) throw wardsRes.error;
+    if (deptsRes.error) throw deptsRes.error;
+    if (issuesRes.error) throw issuesRes.error;
+    if (profsRes.error) throw profsRes.error;
 
-    // 2. Fetch live departments from public.departments
-    const { data: departments, error: deptsErr } = await supabase
-      .from('departments')
-      .select('id, name, categories')
-      .order('name');
-
-    if (deptsErr) throw deptsErr;
-
-    // 3. Fetch all live issues with resolution and SLA columns
-    const { data: allIssues, error: issuesErr } = await supabase
-      .from('issues')
-      .select('id, category, ward_id, assigned_dept, status, score, reopen_count, created_at, resolved_at, sla_due_at, reporter_id');
-
-    if (issuesErr) throw issuesErr;
-
-    // 4. Fetch live profiles with points for real civic leaderboard
-    const { data: profiles, error: profsErr } = await supabase
-      .from('profiles')
-      .select('id, name, points, role, ward_id')
-      .order('points', { ascending: false })
-      .limit(10);
-
-    if (profsErr) throw profsErr;
+    const wards = wardsRes.data;
+    const departments = deptsRes.data;
+    const allIssues = issuesRes.data;
+    const profiles = profsRes.data;
 
     const issues = allIssues || [];
     const totalReported = issues.length;
@@ -214,16 +212,19 @@ export async function GET(req: NextRequest) {
       };
     });
 
+    const metricsPayload = {
+      totalReported,
+      totalResolved,
+      cityAvgResolutionHours,
+      cityMedianResolutionHours,
+      cityReopenRate,
+      citySlaCompliance,
+    };
+
     return NextResponse.json({
       success: true,
-      summary: {
-        totalReported,
-        totalResolved,
-        cityAvgResolutionHours,
-        cityMedianResolutionHours,
-        cityReopenRate,
-        citySlaCompliance,
-      },
+      summary: metricsPayload,
+      metrics: metricsPayload,
       wards: wardMetrics,
       departments: deptMetrics,
       leaderboard,

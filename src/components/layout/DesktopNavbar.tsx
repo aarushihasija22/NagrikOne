@@ -1,16 +1,75 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useTranslation } from '@/lib/i18n';
 import { LanguageDropdown } from './LanguageDropdown';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
-import { ShieldCheck, PlusCircle } from 'lucide-react';
+import { ShieldCheck, User, LogOut } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { useConfirmationBadge } from '@/context/ConfirmationBadgeContext';
 
 export function DesktopNavbar() {
   const pathname = usePathname();
+  const router = useRouter();
   const { t } = useTranslation();
+  const { needsConfirmationCount, setNeedsConfirmationCount } = useConfirmationBadge();
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function checkAuth() {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!isMounted) return;
+        if (session) {
+          setIsLoggedIn(true);
+          setUserEmail(session.user?.email || null);
+        } else {
+          setIsLoggedIn(false);
+          setUserEmail(null);
+        }
+      } catch (err) {
+        if (isMounted) {
+          setIsLoggedIn(false);
+          setUserEmail(null);
+        }
+      }
+    }
+
+    checkAuth();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!isMounted) return;
+      if (session) {
+        setIsLoggedIn(true);
+        setUserEmail(session.user?.email || null);
+      } else {
+        setIsLoggedIn(false);
+        setUserEmail(null);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      subscription?.unsubscribe();
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await supabase.auth.signOut();
+    } catch (err) {
+      console.error('Sign out error:', err);
+    }
+    setIsLoggedIn(false);
+    setUserEmail(null);
+    setNeedsConfirmationCount(0);
+    router.push('/login');
+  };
 
   const isOfficerRoute = pathname.startsWith('/officer');
 
@@ -57,6 +116,21 @@ export function DesktopNavbar() {
                 {t('nav.map')}
               </Link>
               <Link
+                href="/my-issues"
+                className={`px-3 py-2 text-sm font-medium rounded-md transition-colors flex items-center gap-1.5 ${
+                  pathname === '/my-issues'
+                    ? 'text-[#1E3A8A] bg-blue-50/70 font-semibold'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+              >
+                <span>{t('nav.my_issues')}</span>
+                {needsConfirmationCount > 0 && (
+                  <span className="w-4 h-4 rounded-full bg-amber-500 text-white text-[10px] font-extrabold flex items-center justify-center">
+                    {needsConfirmationCount}
+                  </span>
+                )}
+              </Link>
+              <Link
                 href="/scoreboard"
                 className={`px-3 py-2 text-sm font-medium rounded-md transition-colors ${
                   pathname === '/scoreboard'
@@ -97,21 +171,34 @@ export function DesktopNavbar() {
               {t('nav.officer')}
             </Link>
 
-            <Link
-              href="/login"
-              className="text-sm font-medium text-slate-700 hover:text-[#1E3A8A] px-2 py-1.5"
-            >
-              {t('nav.login')}
-            </Link>
-
-            {/* Header CTA - Report an Issue */}
-            <Link
-              href="/report"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-md text-white bg-[#1E3A8A] hover:bg-[#1D4ED8] shadow-xs transition-colors"
-            >
-              <PlusCircle className="w-4 h-4 text-[#F59E0B]" />
-              <span>{t('nav.report')}</span>
-            </Link>
+            {isLoggedIn ? (
+              <div className="flex items-center gap-1.5 pl-1">
+                <Link
+                  href="/profile"
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 hover:text-[#1E3A8A] px-2.5 py-1.5 rounded-md hover:bg-slate-50 transition-colors"
+                  title={userEmail || 'Profile'}
+                >
+                  <User className="w-4 h-4 text-[#1E3A8A]" />
+                  <span>{t('nav.profile')}</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1 text-sm font-medium text-red-600 hover:text-red-700 px-2 py-1.5 rounded-md hover:bg-red-50 transition-colors cursor-pointer"
+                  title="Sign Out"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{t('nav.logout')}</span>
+                </button>
+              </div>
+            ) : (
+              <Link
+                href="/login"
+                className="text-sm font-medium text-slate-700 hover:text-[#1E3A8A] px-2 py-1.5"
+              >
+                {t('nav.login')}
+              </Link>
+            )}
           </div>
         </div>
       </div>

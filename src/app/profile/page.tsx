@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation, LANGUAGES } from '@/lib/i18n';
 import { User, Award, Bell, Globe, Smartphone, CheckCircle, Clock, ShieldCheck, X } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
 
 interface Badge {
   id: string;
@@ -51,7 +52,12 @@ export default function ProfilePage() {
   useEffect(() => {
     async function loadProfile() {
       try {
-        const res = await fetch('/api/profile');
+        const { data: sessionData } = await supabase.auth.getSession();
+        const session = sessionData?.session;
+        const url = session?.user?.id ? `/api/profile?userId=${session.user.id}` : '/api/profile';
+        const res = await fetch(url, {
+          headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}
+        });
         if (res.ok) {
           const data = await res.json();
           setProfile(data.profile);
@@ -98,6 +104,18 @@ export default function ProfilePage() {
               <span className="text-xs font-bold text-[#1E3A8A] bg-blue-50 px-2 py-0.5 rounded-full border border-blue-100">
                 ⭐ {profile?.points ?? 35} Civic Points
               </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await supabase.auth.signOut();
+                  } catch {}
+                  window.location.href = '/login';
+                }}
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 transition-colors cursor-pointer"
+              >
+                Sign Out
+              </button>
             </div>
           </div>
         </div>

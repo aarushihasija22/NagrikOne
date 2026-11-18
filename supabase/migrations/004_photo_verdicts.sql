@@ -1,6 +1,6 @@
 -- ============================================================================
 -- NagrikOne Migration: 004_photo_verdicts.sql
--- Persistent Photo Verdicts Table
+-- Persistent Photo Verdicts Table & Demo Data Support
 -- ============================================================================
 -- Stores server-verified photo analysis verdicts keyed by SHA-256 hash.
 -- Eliminates in-memory state on Vercel serverless and prevents client tampering.
@@ -31,3 +31,8 @@ DROP POLICY IF EXISTS "Allow public delete" ON public.photo_verdicts;
 
 -- Audit and cleanup index
 CREATE INDEX IF NOT EXISTS idx_photo_verdicts_created_at ON public.photo_verdicts(created_at DESC);
+
+-- Add is_demo flag column to issues table for demo cluster data isolation
+ALTER TABLE public.issues ADD COLUMN IF NOT EXISTS is_demo BOOLEAN DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS idx_issues_is_demo ON public.issues(is_demo);
+

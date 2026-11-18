@@ -125,7 +125,18 @@
     "priority_boost_applied": "Priority Boost Applied",
     "view_issue_timeline": "View Issue & Timeline",
     "civic_intake": "নাগরিক সমস্যা নিবন্ধন",
-    "step_counter": "ধাপ {step} / {total}"
+    "step_counter": "ধাপ {step} / {total}",
+    "voice_start": "ভয়েস টাইপিং",
+    "voice_listening": "শুনছি... (থামাতে ট্যাপ করুন)",
+    "voice_record_again": "আবার রেকর্ড করুন",
+    "voice_stop": "থামুন",
+    "voice_privacy": "ভয়েস টাইপিং আপনার ব্রাউজারের স্পিচ পরিষেবা ব্যবহার করে। NagrikOne কোনো অডিও সংরক্ষণ করে না।",
+    "voice_error_not_allowed": "মাইক্রোফোনের অনুমতি প্রত্যাখ্যাত হয়েছে।",
+    "voice_error_no_speech": "কোনো কথা সনাক্ত করা যায়নি।",
+    "voice_error_network": "নেটওয়ার্ক ত্রুটি।",
+    "voice_error_language": "ভাষা সমর্থিত নয়।",
+    "voice_error_generic": "ভয়েস ইনপুট ত্রুটি।",
+    "voice_char_limit_reached": "অক্ষর সীমা (২৮০) পৌঁছেছে।"
   },
   "categories": {
     "pothole": "রাস্তার গর্ত (পটহোল)",

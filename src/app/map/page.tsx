@@ -45,6 +45,8 @@ interface IssueItem {
   ward_name: string;
   unique_reporters: number;
   created_at: string;
+  is_demo?: boolean;
+  reasoning_key?: any;
 }
 
 export default function MapPage() {
@@ -60,7 +62,7 @@ export default function MapPage() {
   const fetchIssues = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/issues');
+      const res = await fetch('/api/issues?limit=500');
       const data = await res.json();
       if (data.issues) {
         setIssues(data.issues);
@@ -336,9 +338,16 @@ function IssueCard({
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#1E3A8A] truncate">
-              {t(`categories.${issue.category}`) || issue.category.replace('_', ' ')}
-            </span>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#1E3A8A] truncate">
+                {t(`categories.${issue.category}`) || issue.category.replace('_', ' ')}
+              </span>
+              {(issue.is_demo || (issue as any).reasoning_key?.is_demo || issue.description?.startsWith('[DEMO DATA]')) && (
+                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300 shrink-0">
+                  Demo data
+                </span>
+              )}
+            </div>
             <span
               className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
                 isHigh

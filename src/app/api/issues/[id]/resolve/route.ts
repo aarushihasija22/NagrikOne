@@ -67,12 +67,22 @@ export async function POST(
     // 3. Fetch target issue
     const { data: issue, error: fetchErr } = await supabase
       .from('issues')
-      .select('id, geog, status, category, reporter_id')
+      .select('id, geog, status, category, reporter_id, assigned_to')
       .eq('id', id)
       .single();
 
     if (fetchErr || !issue) {
       return NextResponse.json({ error: 'Issue not found' }, { status: 404 });
+    }
+
+    // Security Check: Officers can only resolve issues assigned to them
+    if (authCheck.profile?.role === 'officer') {
+      if (!issue.assigned_to || issue.assigned_to !== authCheck.user?.id) {
+        return NextResponse.json(
+          { error: 'Forbidden: Officers can only resolve issues that are assigned to them.' },
+          { status: 403 }
+        );
+      }
     }
 
     // 4. Strict 100m Geofence Verification

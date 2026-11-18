@@ -9,9 +9,21 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get('userId');
 
+    let authUserId = '';
+    const authHeader = req.headers.get('authorization');
+    if (authHeader?.toLowerCase().startsWith('bearer ')) {
+      try {
+        const token = authHeader.substring(7).trim();
+        const { data: userData } = await supabase.auth.getUser(token);
+        if (userData?.user?.id) {
+          authUserId = userData.user.id;
+        }
+      } catch {}
+    }
+
     // Default to citizen profile if none provided
     const defaultCitizenId = '22222222-2222-2222-2222-222222222222';
-    const targetUserId = userId || defaultCitizenId;
+    const targetUserId = userId || authUserId || defaultCitizenId;
 
     // 1. Fetch profile
     const { data: profile, error: profErr } = await supabase

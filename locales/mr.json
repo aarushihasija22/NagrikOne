@@ -125,7 +125,18 @@
     "priority_boost_applied": "Priority Boost Applied",
     "view_issue_timeline": "View Issue & Timeline",
     "civic_intake": "नागरी समस्या नोंदणी",
-    "step_counter": "टप्पा {step} / {total}"
+    "step_counter": "टप्पा {step} / {total}",
+    "voice_start": "बोलून टाईप करा",
+    "voice_listening": "ऐकत आहे... (थांबवण्यासाठी टॅप करा)",
+    "voice_record_again": "पुन्हा रेकॉर्ड करा",
+    "voice_stop": "थांबवा",
+    "voice_privacy": "व्हॉइस टायपिंग आपल्या ब्राउझरची स्पीच सेवा वापरते. नागरिकवन कोणताही ऑडिओ संचयित करत नाही.",
+    "voice_error_not_allowed": "मायक्रोफोन परवानगी नाकारली.",
+    "voice_error_no_speech": "कोणताही आवाज आढळला नाही.",
+    "voice_error_network": "नेटवर्क त्रुटी.",
+    "voice_error_language": "भाषा समर्थित नाही.",
+    "voice_error_generic": "व्हॉइस इनपुट त्रुटी.",
+    "voice_char_limit_reached": "अक्षर मर्यादा (२८०) संपली आहे."
   },
   "categories": {
     "pothole": "खड्डा (पॉटहोल)",

@@ -34,10 +34,32 @@ export default function PublicIssueMap({
   const [viewMode, setViewMode] = useState<'pins' | 'heatmap'>('pins');
 
   useEffect(() => {
+    let isMounted = true;
+
     async function initMap() {
-      if (!mapRef.current || leafletMap.current) return;
+      if (!mapRef.current) return;
+      if (leafletMap.current) return;
 
       const L = (await import('leaflet')).default;
+
+      if (!isMounted || !mapRef.current) return;
+
+      // Safely dismantle any existing Leaflet map instance before creating a new one
+      const existingMap = leafletMap.current || (mapRef.current as any)?._leaflet_map_instance;
+      if (existingMap) {
+        try {
+          existingMap.remove();
+        } catch {}
+        leafletMap.current = null;
+        if (mapRef.current) {
+          (mapRef.current as any)._leaflet_map_instance = null;
+        }
+      }
+
+      // If an orphaned ID is present on an empty recycled container without a live map, clear it safely
+      if (mapRef.current && (mapRef.current as any)._leaflet_id && !(mapRef.current as any)._leaflet_map_instance && !leafletMap.current) {
+        (mapRef.current as any)._leaflet_id = null;
+      }
 
       if (!document.getElementById('leaflet-css')) {
         const link = document.createElement('link');
@@ -53,7 +75,20 @@ export default function PublicIssueMap({
       const map = L.map(mapRef.current, {
         zoomControl: true,
       }).setView([defaultLat, defaultLng], 14);
+
+      // Store authoritative reference on both ref and container DOM node for safe lifecycle tracking
       leafletMap.current = map;
+      (mapRef.current as any)._leaflet_map_instance = map;
+
+      // If the component was unmounted while L.map was initializing, destroy it immediately
+      if (!isMounted) {
+        map.remove();
+        leafletMap.current = null;
+        if (mapRef.current) {
+          (mapRef.current as any)._leaflet_map_instance = null;
+        }
+        return;
+      }
 
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; OpenStreetMap contributors',
@@ -66,6 +101,7 @@ export default function PublicIssueMap({
       renderLayers(L, map, layerGroup, viewMode);
 
       map.on('zoomend', () => {
+        if (!isMounted) return;
         renderLayers(L, map, layerGroup, viewMode);
       });
     }
@@ -73,10 +109,18 @@ export default function PublicIssueMap({
     initMap();
 
     return () => {
-      if (leafletMap.current) {
-        leafletMap.current.remove();
+      isMounted = false;
+      const existingMap = leafletMap.current || (mapRef.current as any)?._leaflet_map_instance;
+      if (existingMap) {
+        try {
+          existingMap.remove();
+        } catch {}
         leafletMap.current = null;
+        if (mapRef.current) {
+          (mapRef.current as any)._leaflet_map_instance = null;
+        }
       }
+      layerGroupRef.current = null;
     };
   }, []);
 
@@ -84,7 +128,9 @@ export default function PublicIssueMap({
   useEffect(() => {
     if (!leafletMap.current || !layerGroupRef.current) return;
     import('leaflet').then(({ default: L }) => {
-      renderLayers(L, leafletMap.current, layerGroupRef.current, viewMode);
+      if (leafletMap.current && layerGroupRef.current) {
+        renderLayers(L, leafletMap.current, layerGroupRef.current, viewMode);
+      }
     });
   }, [viewMode, issues, selectedId]);
 
@@ -245,6 +291,8 @@ export default function PublicIssueMap({
 
     const marker = L.marker([issue.lat, issue.lng], { icon }).addTo(layerGroup);
 
+    const isDemo = Boolean((issue as any).is_demo || (issue as any).reasoning_key?.is_demo || (issue as any).reasons_text?.includes('[DEMO DATA]'));
+
     const popupContent = `
       <div style="min-width: 190px; font-family: sans-serif; padding: 2px;">
         ${
@@ -252,8 +300,11 @@ export default function PublicIssueMap({
             ? `<img src="${issue.photo_url}" style="width:100%; height:90px; object-fit:cover; border-radius:6px; margin-bottom:6px;" alt="${issue.category}" />`
             : ''
         }
-        <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; color: ${bgColor};">
-          ${issue.category.replace('_', ' ')} • Score ${issue.score}
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
+          <span style="font-size: 11px; font-weight: 800; text-transform: uppercase; color: ${bgColor};">
+            ${issue.category.replace('_', ' ')} • Score ${issue.score}
+          </span>
+          ${isDemo ? '<span style="font-size: 9px; font-weight: 800; background-color: #FEF3C7; color: #92400E; border: 1px solid #FCD34D; padding: 1px 4px; border-radius: 4px;">Demo data</span>' : ''}
         </div>
         <div style="font-size: 12px; font-weight: 600; color: #1e293b; margin-top: 2px;">
           ${issue.address}

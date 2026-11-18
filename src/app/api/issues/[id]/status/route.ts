@@ -40,6 +40,37 @@ export async function PATCH(
     }
 
     const supabase = getServiceSupabase();
+    const callerRole = authCheck.profile?.role;
+
+    // Field Officer Security Enforcements:
+    if (callerRole === 'officer') {
+      // 1. Officers cannot change assignment fields
+      if (assigned_to !== undefined || assigned_dept !== undefined) {
+        return NextResponse.json(
+          { error: 'Forbidden: Field officers cannot change assignment fields.' },
+          { status: 403 }
+        );
+      }
+
+      // 2. Officers can only update issues assigned to them, OR verify an unassigned reported issue during triage
+      const { data: targetIssue, error: issueFetchErr } = await supabase
+        .from('issues')
+        .select('id, status, assigned_to')
+        .eq('id', id)
+        .maybeSingle();
+
+      if (issueFetchErr || !targetIssue) {
+        return NextResponse.json({ error: 'Issue not found.' }, { status: 404 });
+      }
+
+      const isVerifyingUnassigned = (status === 'verified' && !targetIssue.assigned_to && targetIssue.status === 'reported');
+      if (!isVerifyingUnassigned && (!targetIssue.assigned_to || targetIssue.assigned_to !== authCheck.user?.id)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Officers can only update issues that are assigned to them.' },
+          { status: 403 }
+        );
+      }
+    }
 
     const updatePayload: Record<string, any> = {};
     if (status) updatePayload.status = status;

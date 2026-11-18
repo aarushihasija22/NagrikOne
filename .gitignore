@@ -34,5 +34,17 @@ Thumbs.db
 *.tsbuildinfo
 next-env.d.ts
 
-# Photo verdicts local cache
+# Photo verdicts & OTP store local cache
 .photo_verdicts_cache.json
+.otp_store_cache.json
+
+# Scratch workspace, temporary test scripts & browser session profiles
+/scratch/
+scratch/
+scripts/repair-citizen-profile.mjs
+
+# Local logs & test artifacts
+*.log
+/coverage/
+/playwright-report/
+/test-results/

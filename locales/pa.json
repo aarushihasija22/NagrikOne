@@ -125,7 +125,18 @@
     "priority_boost_applied": "Priority Boost Applied",
     "view_issue_timeline": "View Issue & Timeline",
     "civic_intake": "ਨਾਗਰਿਕ ਸਮੱਸਿਆ ਰਜਿਸਟ੍ਰੇਸ਼ਨ",
-    "step_counter": "ਕਦਮ {step} / {total}"
+    "step_counter": "ਕਦਮ {step} / {total}",
+    "voice_start": "ਬੋਲ ਕੇ ਲਿਖੋ",
+    "voice_listening": "ਸੁਣ ਰਿਹਾ ਹੈ... (ਰੋਕਣ ਲਈ ਟੈਪ ਕਰੋ)",
+    "voice_record_again": "ਦੁਬਾਰਾ ਰਿਕਾਰਡ ਕਰੋ",
+    "voice_stop": "ਰੋਕੋ",
+    "voice_privacy": "ਵੌਇਸ ਟਾਈਪਿੰਗ ਤੁਹਾਡੇ ਬ੍ਰਾਊਜ਼ਰ ਦੀ ਸਪੀਚ ਸੇਵਾ ਦੀ ਵਰਤੋਂ ਕਰਦੀ ਹੈ। ਨਾਗਰਿਕਵਨ ਦੁਆਰਾ ਕੋਈ ਆਡੀਓ ਸਟੋਰ ਨਹੀਂ ਕੀਤੀ ਜਾਂਦੀ।",
+    "voice_error_not_allowed": "ਮਾਈਕ੍ਰੋਫ਼ੋਨ ਇਜਾਜ਼ਤ ਅਸਵੀਕਾਰ ਕੀਤੀ ਗਈ।",
+    "voice_error_no_speech": "ਕੋਈ ਆਵਾਜ਼ ਨਹੀਂ ਮਿਲੀ।",
+    "voice_error_network": "ਨੈੱਟਵਰਕ ਗਲਤੀ।",
+    "voice_error_language": "ਭਾਸ਼ਾ ਸਮਰਥਿਤ ਨਹੀਂ ਹੈ।",
+    "voice_error_generic": "ਵੌਇਸ ਇਨਪੁੱਟ ਗਲਤੀ।",
+    "voice_char_limit_reached": "ਅੱਖਰ ਸੀਮਾ (280) ਪੂਰੀ ਹੋ ਗਈ ਹੈ।"
   },
   "categories": {
     "pothole": "ਸੜਕ ਦਾ ਟੋਆ (ਪੌਟਹੋਲ)",

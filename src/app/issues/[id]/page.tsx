@@ -2,9 +2,11 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useTranslation } from '@/lib/i18n';
+import { supabase } from '@/lib/supabase';
 import BeforeAfterSlider from '@/components/ui/BeforeAfterSlider';
+import ProofOfResolution from '@/components/issues/ProofOfResolution';
 import {
   ArrowLeft,
   MapPin,
@@ -25,28 +27,47 @@ import {
   User,
   ShieldCheck,
   Cpu,
-  Check
+  Check,
+  AlertCircle
 } from 'lucide-react';
 
 export default function IssueDetailPage() {
   const params = useParams();
   const id = params?.id as string;
   const { t } = useTranslation();
+  const router = useRouter();
 
   const [issue, setIssue] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<any>(null);
   const [upvoting, setUpvoting] = useState<boolean>(false);
   const [hasUpvoted, setHasUpvoted] = useState<boolean>(false);
   const [isFollowing, setIsFollowing] = useState<boolean>(false);
+  const [followingBusy, setFollowingBusy] = useState<boolean>(false);
   const [scoreBoostAnim, setScoreBoostAnim] = useState<number | null>(null);
   const [confirmedStatus, setConfirmedStatus] = useState<'fixed' | 'disputed' | null>(null);
   const [isConfirming, setIsConfirming] = useState<boolean>(false);
+  const [disputeOpen, setDisputeOpen] = useState<boolean>(false);
+  const [disputeNotes, setDisputeNotes] = useState<string>('');
+  const [confirmError, setConfirmError] = useState<string | null>(null);
 
-  const fetchIssue = async () => {
-    if (!id) return;
+  const fetchIssue = async (token?: string | null) => {
+    if (!id) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      const res = await fetch(`/api/issues/${id}`);
+      const activeToken = token !== undefined ? token : sessionToken;
+      const headers: Record<string, string> = {};
+      if (activeToken) {
+        headers['Authorization'] = `Bearer ${activeToken}`;
+      }
+      const res = await fetch(`/api/issues/${id}`, {
+        cache: 'no-store',
+        headers,
+      });
       const data = await res.json();
       if (data.issue) {
         setIssue(data.issue);
@@ -59,16 +80,76 @@ export default function IssueDetailPage() {
   };
 
   useEffect(() => {
-    fetchIssue();
+    if (!id) return;
+    let isMounted = true;
+
+    async function init() {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!isMounted) return;
+        if (session) {
+          setSessionToken(session.access_token);
+          setCurrentUser(session.user);
+          await fetchIssue(session.access_token);
+        } else {
+          setSessionToken(null);
+          setCurrentUser(null);
+          await fetchIssue(null);
+        }
+      } catch (err) {
+        if (isMounted) await fetchIssue(null);
+      }
+    }
+
+    init();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!isMounted) return;
+      if (session) {
+        setSessionToken(session.access_token);
+        setCurrentUser(session.user);
+      } else {
+        setSessionToken(null);
+        setCurrentUser(null);
+      }
+    });
+
+    // Auto-refresh when tab regains focus or visibility
+    const handleFocus = () => {
+      fetchIssue();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchIssue();
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      isMounted = false;
+      subscription?.unsubscribe();
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [id]);
 
   const handleUpvote = async () => {
     if (upvoting || !id) return;
-    setUpvoting(true);
+    if (!sessionToken) {
+      router.push(`/login?redirect=/issues/${id}`);
+      return;
+    }
 
+    setUpvoting(true);
     try {
       const res = await fetch(`/api/issues/${id}/upvote`, {
         method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
       });
       const data = await res.json();
 
@@ -77,7 +158,6 @@ export default function IssueDetailPage() {
       const boost = data.newScore - (issue.priority_score || issue.score || 0);
       setScoreBoostAnim(boost > 0 ? boost : 1);
 
-      // Update local state with the visibly raised score!
       setIssue((prev: any) => ({
         ...prev,
         priority_score: data.newScore,
@@ -96,31 +176,83 @@ export default function IssueDetailPage() {
     }
   };
 
-  const handleConfirmFix = async (isFixed: boolean) => {
+  const handleFollow = async () => {
+    if (followingBusy || !id) return;
+    if (!sessionToken) {
+      router.push(`/login?redirect=/issues/${id}`);
+      return;
+    }
+
+    setFollowingBusy(true);
+    try {
+      const res = await fetch(`/api/issues/${id}/follow`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Follow failed');
+      setIsFollowing(true);
+    } catch (err: any) {
+      alert('Follow: ' + err.message);
+    } finally {
+      setFollowingBusy(false);
+    }
+  };
+
+  const handleConfirmFix = async (isFixed: boolean, notes?: string) => {
     if (isConfirming || !id) return;
+    if (!sessionToken) {
+      router.push(`/login?redirect=/issues/${id}`);
+      return;
+    }
+
     setIsConfirming(true);
+    setConfirmError(null);
     try {
       const res = await fetch(`/api/issues/${id}/confirm`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fixed: isFixed }),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          fixed: isFixed,
+          notes: notes || undefined,
+        }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Confirmation failed');
+      if (!res.ok) {
+        if (res.status === 403) {
+          throw new Error('Only the original reporter or citizens whose reports were merged into this issue are eligible to confirm or dispute.');
+        }
+        throw new Error(data.error || 'Confirmation failed');
+      }
 
       setConfirmedStatus(isFixed ? 'fixed' : 'disputed');
-      if (!isFixed && data.newScore) {
+      setDisputeOpen(false);
+
+      if (isFixed) {
+        setIssue((prev: any) => ({
+          ...prev,
+          status: 'closed',
+          verified_resolved: true,
+        }));
+      } else if (data.newScore) {
         setIssue((prev: any) => ({
           ...prev,
           status: 'reopened',
           score: data.newScore,
           priority_score: data.newScore,
+          reopen_count: data.reopenCount || (prev.reopen_count + 1),
         }));
         setScoreBoostAnim(5);
         setTimeout(() => setScoreBoostAnim(null), 3000);
       }
     } catch (err: any) {
-      alert('Error recording confirmation: ' + err.message);
+      setConfirmError(err.message || 'Error recording confirmation');
     } finally {
       setIsConfirming(false);
     }
@@ -166,8 +298,16 @@ export default function IssueDetailPage() {
     { id: 'resolved', label: 'Resolved' },
   ];
 
+  const historyStatuses = new Set((issue?.status_history || []).map((h: any) => h.status || h.type));
   const currentStepIndex = steps.findIndex((s) => s.id === issue.status);
-  const activeIndex = currentStepIndex !== -1 ? currentStepIndex : issue.status === 'reopened' ? 3 : 0;
+  const activeIndex =
+    issue.status === 'closed'
+      ? 4
+      : currentStepIndex !== -1
+      ? currentStepIndex
+      : issue.status === 'reopened'
+      ? 3
+      : 0;
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 sm:py-10 w-full flex flex-col gap-6">
@@ -192,6 +332,32 @@ export default function IssueDetailPage() {
             <span className="text-xs font-bold text-slate-500 capitalize px-2 py-0.5 rounded bg-slate-100">
               {issue.severity_level || issue.severity || 'Moderate'}
             </span>
+            {/* Status Badge */}
+            {issue.status === 'closed' || issue.confirmation_status === 'confirmed_fixed' ? (
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Confirmed fixed</span>
+              </span>
+            ) : issue.status === 'reopened' || issue.confirmation_status === 'reopened_by_citizen' ? (
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 flex items-center gap-1">
+                <RotateCcw className="w-3.5 h-3.5 text-rose-700" />
+                <span>Reopened by citizen</span>
+              </span>
+            ) : issue.status === 'resolved' || issue.confirmation_status === 'awaiting_confirmation' ? (
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-amber-700" />
+                <span>Awaiting citizen confirmation</span>
+              </span>
+            ) : (
+              <span className="text-xs font-bold capitalize px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                {issue.status?.replace('_', ' ')}
+              </span>
+            )}
+            {(issue.is_demo || (issue as any).reasoning_key?.is_demo || issue.description?.startsWith('[DEMO DATA]')) && (
+              <span className="text-xs font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300">
+                Demo data
+              </span>
+            )}
           </div>
 
           {/* Priority Score Pill */}
@@ -255,7 +421,8 @@ export default function IssueDetailPage() {
 
           <button
             type="button"
-            onClick={() => setIsFollowing(!isFollowing)}
+            disabled={followingBusy}
+            onClick={handleFollow}
             className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
               isFollowing
                 ? 'border-blue-300 bg-blue-50 text-[#1E3A8A]'
@@ -302,8 +469,12 @@ export default function IssueDetailPage() {
           />
 
           {steps.map((st, i) => {
-            const isCompleted = i <= activeIndex;
-            const isCurrent = i === activeIndex;
+            const isHistorical = historyStatuses.has(st.id);
+            const isCompleted =
+              issue.status === 'closed' ||
+              i < activeIndex ||
+              (i <= activeIndex && (isHistorical || currentStepIndex >= i));
+            const isCurrent = i === activeIndex && issue.status !== 'closed';
 
             return (
               <div key={st.id} className="relative z-10 flex flex-col items-center">
@@ -329,137 +500,56 @@ export default function IssueDetailPage() {
         </div>
       </div>
 
-      {/* Citizen Resolution Confirmation Card (Section 10) */}
-      {issue.status === 'resolved' && (
-        <div className="card-nagrik p-5 bg-green-50/70 border-2 border-green-300 rounded-xl space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-green-700 shrink-0" />
-              <div>
-                <h3 className="text-sm font-extrabold text-green-950">
-                  {issue.verified_resolved || confirmedStatus === 'fixed'
-                    ? 'Verified Resolved'
-                    : 'Citizen Verification: Has this issue been fixed?'}
-                </h3>
-                <p className="text-xs text-green-800 mt-0.5">
-                  {issue.verified_resolved || confirmedStatus === 'fixed'
-                    ? 'This resolution has been verified on-site by citizens and confirmed closed.'
-                    : 'The municipal department reported this issue resolved with photographic proof. Please verify on-site.'}
-                </p>
-              </div>
-            </div>
-            {(confirmedStatus || issue.verified_resolved) && (
-              <span className="text-xs font-bold text-green-800 bg-green-100 px-2.5 py-1 rounded-full border border-green-300">
-                Verified Resolved
-              </span>
-            )}
-          </div>
-
-          {!confirmedStatus && !issue.verified_resolved ? (
-            <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-green-200">
-              <button
-                type="button"
-                disabled={isConfirming}
-                onClick={() => handleConfirmFix(true)}
-                className="flex-1 py-2 px-4 rounded-lg bg-green-700 hover:bg-green-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
-              >
-                <Check className="w-4 h-4" />
-                <span>{t('issue.btn_fixed')}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isConfirming}
-                onClick={() => handleConfirmFix(false)}
-                className="flex-1 py-2 px-4 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>{t('issue.btn_broken')}</span>
-              </button>
-            </div>
-          ) : (
-            <p className="text-xs font-bold text-green-900 pt-1">
-              {confirmedStatus === 'disputed'
-                ? 'Dispute recorded. Issue has been reopened with a +5 priority score boost.'
-                : 'Verified Resolved: Recorded and finalized on the municipal ledger.'}
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* Photo Proof Gallery (Before and After with Interactive Slider) */}
-      <div className="card-nagrik p-6 bg-white border border-slate-200 shadow-xs space-y-4">
-        <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <Camera className="w-4 h-4 text-slate-600" />
-            <span>{t('issue.verification_proof')}</span>
-          </div>
-          {issue.after_photo_url && (
-            <span className="text-[10px] font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded border border-green-200">
-              Interactive Slider Active
-            </span>
-          )}
-        </h2>
-
-        {/* If resolved with both photos, show Interactive Before/After Slider */}
-        {issue.photo_url && issue.after_photo_url ? (
-          <div className="space-y-3">
-            <BeforeAfterSlider
-              beforeUrl={issue.photo_url}
-              afterUrl={issue.after_photo_url}
-              className="w-full max-h-[420px]"
-            />
-            <p className="text-center text-xs text-slate-500 font-medium">
-              &larr; Drag slider handle left or right to compare Before and After repair states &rarr;
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Before Photo */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-bold text-slate-700 block">
-                Citizen Before-Photo (Verified at Report)
-              </span>
-              {issue.photo_url ? (
-                <div className="relative rounded-xl overflow-hidden border border-slate-300 bg-slate-100 aspect-video">
-                  <img
-                    src={issue.photo_url}
-                    alt="Citizen report photo"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              ) : (
-                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 aspect-video flex items-center justify-center text-xs text-slate-400">
-                  No photo attached
-                </div>
-              )}
-            </div>
-
-            {/* After Photo (Proof of work) */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-bold text-slate-700 block">
-                Officer After-Photo (Resolution Proof)
-              </span>
-              {issue.after_photo_url ? (
-                <div className="relative rounded-xl overflow-hidden border border-green-300 bg-slate-100 aspect-video">
-                  <img
-                    src={issue.after_photo_url}
-                    alt="Officer after photo"
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute top-2 right-2 px-2 py-0.5 rounded bg-green-600 text-white text-[10px] font-bold">
-                    Verified Repaired
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 aspect-video flex flex-col items-center justify-center text-xs text-slate-400 p-4 text-center">
-                  <Clock className="w-5 h-5 mb-1 text-slate-300" />
-                  <span>{t('issue.no_proof_yet')}</span>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+      {/* Proof of Resolution & Citizen Confirmation Component */}
+      <ProofOfResolution
+        issueId={issue.id}
+        status={issue.status}
+        beforePhotoUrl={issue.photo_url}
+        afterPhotoUrl={issue.after_photo_url}
+        reportDate={issue.created_at}
+        resolvedDate={issue.resolved_at}
+        departmentName={issue.department_name}
+        officerName={issue.resolving_officer_name}
+        confirmationStatus={issue.confirmation_status}
+        userConfirmed={Boolean(issue.user_confirmed || confirmedStatus)}
+        userConfirmationFixed={
+          confirmedStatus === 'fixed'
+            ? true
+            : confirmedStatus === 'disputed'
+            ? false
+            : issue.user_confirmation_fixed
+        }
+        sessionToken={sessionToken}
+        onConfirmationUpdate={(action, newScore) => {
+          if (action === 'fixed') {
+            setConfirmedStatus('fixed');
+            setIssue((prev: any) => ({
+              ...prev,
+              status: 'closed',
+              verified_resolved: true,
+              confirmation_status: 'confirmed_fixed',
+              display_status: 'Confirmed fixed',
+              user_confirmed: true,
+              user_confirmation_fixed: true,
+            }));
+          } else if (action === 'disputed') {
+            setConfirmedStatus('disputed');
+            setIssue((prev: any) => ({
+              ...prev,
+              status: 'reopened',
+              score: newScore || (prev.score + 5),
+              priority_score: newScore || (prev.priority_score + 5),
+              reopen_count: (prev.reopen_count || 0) + 1,
+              confirmation_status: 'reopened_by_citizen',
+              display_status: 'Reopened by citizen',
+              user_confirmed: true,
+              user_confirmation_fixed: false,
+            }));
+            setScoreBoostAnim(5);
+            setTimeout(() => setScoreBoostAnim(null), 3000);
+          }
+        }}
+      />
 
       {/* Audit Timeline with Explicit Actor Roles */}
       <div className="card-nagrik p-6 bg-white border border-slate-200 shadow-xs space-y-4">

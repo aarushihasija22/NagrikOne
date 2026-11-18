@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTranslation } from '@/lib/i18n';
 import { Home, MapPin, Plus, ListChecks, User } from 'lucide-react';
+import { useConfirmationBadge } from '@/context/ConfirmationBadgeContext';
 
 export function MobileTabBar() {
   const pathname = usePathname();
   const { t } = useTranslation();
+  const { needsConfirmationCount } = useConfirmationBadge();
 
   return (
     <nav
@@ -57,11 +59,18 @@ export function MobileTabBar() {
         {/* 4. My Issues */}
         <Link
           href="/my-issues"
-          className={`flex flex-col items-center justify-center flex-1 py-1.5 touch-target ${
+          className={`flex flex-col items-center justify-center flex-1 py-1.5 touch-target relative ${
             pathname === '/my-issues' ? 'text-[#1E3A8A] font-semibold' : 'text-slate-500 hover:text-slate-800'
           }`}
         >
-          <ListChecks className="w-5 h-5 mb-0.5" />
+          <div className="relative">
+            <ListChecks className="w-5 h-5 mb-0.5" />
+            {needsConfirmationCount > 0 && (
+              <span className="absolute -top-1 -right-2.5 w-4 h-4 rounded-full bg-amber-500 text-white text-[9px] font-extrabold flex items-center justify-center">
+                {needsConfirmationCount}
+              </span>
+            )}
+          </div>
           <span className="text-[10px] leading-tight">{t('nav.my_issues')}</span>
         </Link>
 
